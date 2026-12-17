@@ -1,0 +1,151 @@
+import { INestApplication } from '@nestjs/common';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { seedDemo } from '../src/demo/seed-data.ts';
+import { InventoryService } from '../src/inventory/inventory.service.ts';
+import { PrismaService } from '../src/prisma/prisma.service.ts';
+import { SimulatorService } from '../src/simulator/simulator.service.ts';
+import { ADMIN_KEY, createTestApp } from './app.ts';
+import { resetDb } from './helpers.ts';
+
+let app: INestApplication;
+let prisma: PrismaService;
+let baseUrl: string;
+let sim: SimulatorService;
+let inventory: InventoryService;
+
+beforeAll(async () => {
+  ({ app, prisma, baseUrl } = await createTestApp());
+  sim = app.get(SimulatorService);
+  inventory = app.get(InventoryService);
+});
+afterAll(() => app.close());
+
+async function fresh(seed: number) {
+  await resetDb(prisma);
+  await seedDemo(prisma);
+  await sim.init(seed);
+}
+
+/** Counts that identify a run; two runs with the same seed must produce the same ones. */
+async function fingerprint() {
+  const [customers, subscriptions, payments, entitlements, shipments, incidents, movements] = await Promise.all([
+    prisma.customer.count(),
+    prisma.subscription.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
+    prisma.payment.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
+    prisma.entitlement.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
+    prisma.shipment.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
+    prisma.incident.groupBy({ by: ['kind', 'causeCode'], _count: true, orderBy: [{ kind: 'asc' }, { causeCode: 'asc' }] }),
+    prisma.inventoryMovement.aggregate({ _sum: { qty: true }, _count: true }),
+  ]);
+  return { customers, subscriptions, payments, entitlements, shipments, incidents, movements };
+}
+
+describe('simulated operation: 75 days, seed 7', () => {
+  beforeAll(async () => {
+    await fresh(7);
+    await sim.run(75);
+  }, 120_000);
+
+  it('produces every kind of operational problem the reports are about', async () => {
+    const kinds = (await prisma.incident.groupBy({ by: ['kind'], _count: true })).map((k) => k.kind).sort();
+    expect(kinds).toEqual(
+      ['CANCELLATION', 'FULFILLMENT_BLOCKED', 'LATE_DISPATCH', 'OVERSELL', 'PAYMENT_FAILURE', 'RESHIP'].sort(),
+    );
+  });
+
+  it('stock on hand never goes negative for any title', async () => {
+    const titles = await prisma.title.findMany({ select: { id: true, sku: true } });
+    const negative = [];
+    for (const t of titles) {
+      const p = await inventory.position(t.id);
+      if (p.onHand < 0) negative.push({ sku: t.sku, ...p });
+    }
+    expect(negative).toEqual([]);
+  });
+
+  it('no entitlement is packed in two batches', async () => {
+    const rows = await prisma.$queryRaw<{ entitlementId: string; n: bigint }[]>`
+      SELECT si."entitlementId", COUNT(*) AS n
+      FROM "ShipmentItem" si JOIN "Shipment" s ON s.id = si."shipmentId"
+      WHERE s."batchId" IS NOT NULL
+      GROUP BY si."entitlementId" HAVING COUNT(*) > 1`;
+    expect(rows).toEqual([]);
+  });
+
+  it('every shipped or delivered entitlement left in a package', async () => {
+    const orphans = await prisma.entitlement.count({
+      where: { status: { in: ['SHIPPED', 'DELIVERED'] }, shipmentItems: { none: {} } },
+    });
+    expect(orphans).toBe(0);
+  });
+
+  it('monthly subscribers get exactly one cycle per successful payment', async () => {
+    const rows = await prisma.$queryRaw<{ externalId: string; paid: bigint; granted: bigint }[]>`
+      SELECT s."externalId",
+        (SELECT COUNT(*) FROM "Payment" p WHERE p."customerId" = s."customerId" AND p.status = 'SUCCEEDED') AS paid,
+        (SELECT COUNT(*) FROM "Entitlement" e WHERE e.source = 'SUBSCRIPTION' AND e."sourceId" = s.id) AS granted
+      FROM "Subscription" s JOIN "PlanVersion" v ON v.id = s."planVersionId"
+      WHERE v.interval = 'MONTH'`;
+    expect(rows.length).toBeGreaterThan(100);
+    expect(rows.filter((r) => r.paid !== r.granted)).toEqual([]);
+  });
+
+  it('every incident is attributed to the origin sector of its cause', async () => {
+    const wrong = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT i.id FROM "Incident" i JOIN "Cause" c ON c.code = i."causeCode"
+      WHERE i."classifiedBy" = 'RULE' AND i."originSector" <> c."originSector"`;
+    expect(wrong).toEqual([]);
+  });
+
+  it('canceled subscriptions keep no future undelivered entitlement', async () => {
+    const leftovers = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT e.id FROM "Entitlement" e
+      JOIN "Subscription" s ON s.id = e."sourceId" AND e.source = 'SUBSCRIPTION'
+      JOIN "Cycle" c ON c.id = e."cycleId"
+      WHERE s.status = 'CANCELED' AND c."startsAt" > s."canceledAt"
+        AND e.status IN ('PENDING', 'RESERVED', 'BACKORDER')`;
+    expect(leftovers).toEqual([]);
+  });
+});
+
+describe('determinism', () => {
+  it('the same seed gives the same run, whether in one go or split in two', async () => {
+    await fresh(11);
+    await sim.run(30);
+    const once = await fingerprint();
+
+    await fresh(11);
+    await sim.run(12);
+    await sim.run(18);
+    const split = await fingerprint();
+
+    expect(split).toEqual(once);
+    expect((await sim.state())?.day).toBe(30);
+  }, 120_000);
+});
+
+describe('admin endpoints', () => {
+  const admin = (path: string, init: RequestInit = {}) =>
+    fetch(`${baseUrl}/admin${path}`, { ...init, headers: { 'content-type': 'application/json', 'x-admin-key': ADMIN_KEY } });
+
+  it('runs simulated days through the queue and reports the simulated date', async () => {
+    await resetDb(prisma);
+    await seedDemo(prisma);
+
+    const { jobId } = await (await admin('/simulator/run', { method: 'POST', body: JSON.stringify({ days: 3 }) })).json();
+    let job;
+    for (let i = 0; i < 100; i++) {
+      job = await (await admin(`/jobs/${jobId}`)).json();
+      if (job.state === 'completed' || job.state === 'failed') break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    expect(job).toMatchObject({ state: 'completed', result: { days: 3 } });
+    expect(await (await admin('/simulator')).json()).toMatchObject({ day: 3, simDate: '2026-12-23T00:00:00.000Z' });
+  });
+
+  it('rejects an out-of-range number of days', async () => {
+    const res = await admin('/simulator/run', { method: 'POST', body: JSON.stringify({ days: 1000 }) });
+    expect(res.status).toBe(400);
+  });
+});

@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service.ts';
 
 export type ReserveResult =
   | { outcome: 'RESERVED'; available: number }
-  | { outcome: 'BACKORDER'; available: number; incidentId: string }
+  | { outcome: 'BACKORDER'; available: number; incidentId: string | null }
   | { outcome: 'SKIPPED'; reason: string };
 
 @Injectable()
@@ -19,6 +19,8 @@ export class EntitlementsService {
   /**
    * Sets a copy aside for an entitlement.
    * In stock: RESERVED. Out of stock: BACKORDER plus an OVERSELL incident.
+   * A BACKORDER can be retried (e.g. when stock arrives); a retry that still finds no stock
+   * leaves it waiting without raising a second incident.
    * The title row is locked (SELECT ... FOR UPDATE) so concurrent reservations
    * of the same title are serialized and the last copy cannot be sold twice.
    */
@@ -29,7 +31,7 @@ export class EntitlementsService {
         include: { customer: { include: { market: true } } },
       });
       if (!ent) throw new Error(`Entitlement not found: ${entitlementId}`);
-      if (ent.status !== 'PENDING') return { outcome: 'SKIPPED', reason: `status ${ent.status}` };
+      if (ent.status !== 'PENDING' && ent.status !== 'BACKORDER') return { outcome: 'SKIPPED', reason: `status ${ent.status}` };
       if (!ent.titleId) return { outcome: 'SKIPPED', reason: 'title not defined' };
 
       await tx.$queryRaw`SELECT id FROM "Title" WHERE id = ${ent.titleId} FOR UPDATE`;
@@ -43,6 +45,8 @@ export class EntitlementsService {
         });
         return { outcome: 'RESERVED', available: available - 1 };
       }
+
+      if (ent.status === 'BACKORDER') return { outcome: 'BACKORDER', available, incidentId: null };
 
       await tx.entitlement.update({ where: { id: ent.id }, data: { status: 'BACKORDER' } });
       const incident = await this.incidents.record(

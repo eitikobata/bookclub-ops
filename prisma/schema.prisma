@@ -253,6 +253,7 @@ enum EntitlementStatus {
 
 model Entitlement {
   id         String            @id @default(uuid())
+  seq        Int               @unique @default(autoincrement()) // arrival order, for first-come queues
   customerId String
   source     EntitlementSource
   sourceId   String // subscription or order that granted it
@@ -483,4 +484,15 @@ model InboundEvent {
   error       String?
 
   @@unique([provider, externalId])
+}
+
+// ───────────────────────── DEMO SIMULATOR ─────────────────────────
+
+// Single row: the simulated calendar of the demo company.
+model SimulationState {
+  id        Int      @id @default(1)
+  seed      Int
+  startDate DateTime
+  day       Int      @default(0) // days already simulated
+  updatedAt DateTime @updatedAt
 }

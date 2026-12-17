@@ -33,6 +33,7 @@ export class FulfillmentService {
       await tx.cycle.update({ where: { id: cycleId }, data: { titleId } });
       const ents = await tx.entitlement.findMany({
         where: { cycleId, titleId: null, status: 'PENDING' },
+        orderBy: { seq: 'asc' },
         select: { id: true },
       });
       await tx.entitlement.updateMany({ where: { id: { in: ents.map((e) => e.id) } }, data: { titleId } });
@@ -50,6 +51,7 @@ export class FulfillmentService {
     const created = await this.prisma.$transaction(async (tx) => {
       const cycle = await tx.cycle.findUniqueOrThrow({ where: { id: cycleId } });
       const subs = await tx.subscription.findMany({
+        orderBy: [{ startedAt: 'asc' }, { externalId: 'asc' }],
         where: {
           status: 'ACTIVE',
           startedAt: { lte: cycle.endsAt },
@@ -73,6 +75,21 @@ export class FulfillmentService {
     return { granted: created.length, reservations: await this.reserveAll(created) };
   }
 
+  // ───────────── Stock ─────────────
+
+  /** Records a supplier delivery and serves waiting backorders, oldest first. */
+  async receiveStock(titleId: string, qty: number, at = new Date(), note?: string) {
+    if (!Number.isInteger(qty) || qty <= 0) throw new ConflictException('qty must be a positive integer');
+    await this.prisma.inventoryMovement.create({ data: { titleId, qty, reason: 'RECEIVED', note, at } });
+    const waiting = await this.prisma.entitlement.findMany({
+      where: { titleId, status: 'BACKORDER' },
+      orderBy: { seq: 'asc' },
+      select: { id: true },
+    });
+    const results = await this.reserveAll(waiting.map((w) => w.id));
+    return { received: qty, served: results.filter((r) => r.outcome === 'RESERVED').length, stillWaiting: results.filter((r) => r.outcome === 'BACKORDER').length };
+  }
+
   // ───────────── Batches ─────────────
 
   /**
@@ -81,7 +98,7 @@ export class FulfillmentService {
    * out and raise a FULFILLMENT_BLOCKED incident (once) originating in REGISTRATION.
    * The cycle row is locked so two batch runs can never pack the same entitlement.
    */
-  async createBatch(cycleId: string) {
+  async createBatch(cycleId: string, now = new Date()) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Cycle" WHERE id = ${cycleId} FOR UPDATE`;
       const cycle = await tx.cycle.findUnique({ where: { id: cycleId }, include: { market: true } });
@@ -89,13 +106,13 @@ export class FulfillmentService {
 
       const ents = await tx.entitlement.findMany({
         where: { cycleId, status: 'RESERVED', shipmentItems: { none: {} } },
-        orderBy: { createdAt: 'asc' },
+        orderBy: { seq: 'asc' },
       });
       const byCustomer = new Map<string, string[]>();
       for (const e of ents) byCustomer.set(e.customerId, [...(byCustomer.get(e.customerId) ?? []), e.id]);
       if (!byCustomer.size) return { batchId: null, shipments: 0, blocked: 0 };
 
-      const batch = await tx.batch.create({ data: { cycleId } });
+      const batch = await tx.batch.create({ data: { cycleId, createdAt: now } });
       let shipments = 0;
       let blocked = 0;
       for (const [customerId, entitlementIds] of byCustomer) {
@@ -127,7 +144,7 @@ export class FulfillmentService {
         await tx.batch.delete({ where: { id: batch.id } });
         return { batchId: null, shipments, blocked };
       }
-      await tx.batch.update({ where: { id: batch.id }, data: { status: 'CLOSED', closedAt: new Date() } });
+      await tx.batch.update({ where: { id: batch.id }, data: { status: 'CLOSED', closedAt: now } });
       return { batchId: batch.id, shipments, blocked };
     });
   }

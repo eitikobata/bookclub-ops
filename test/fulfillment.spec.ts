@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BillingService } from '../src/billing/billing.service.ts';
 import { PostalAddress } from '../src/customers/address.ts';
 import { seedDemo } from '../src/demo/seed-data.ts';
+import { EntitlementsService } from '../src/entitlements/entitlements.service.ts';
 import { FulfillmentService } from '../src/fulfillment/fulfillment.service.ts';
 import { InventoryService } from '../src/inventory/inventory.service.ts';
 import { PrismaService } from '../src/prisma/prisma.service.ts';
@@ -66,6 +67,53 @@ async function subscribe(o: { price: 'price_m' | 'price_y'; address?: PostalAddr
 
 const cycle = (n: number) =>
   prisma.cycle.findFirstOrThrow({ where: { number: n, club: { slug: 'agora' }, market: { code: 'US' } } });
+
+describe('billing cycles', () => {
+  it('a customer who signs up before the cycle starts and renews inside it gets a new cycle each payment', async () => {
+    const facts = (n: number, start: string, end: string) => ({
+      provider: 'STRIPE' as const,
+      invoiceExternalId: `in_early_${n}`,
+      subscriptionExternalId: 'sub_early',
+      priceExternalId: 'price_m',
+      customer: { externalId: 'cus_early', email: 'early@example.com', name: 'Early', shippingAddress: ADDRESS },
+      amountCents: 2900,
+      currency: 'USD',
+      periodStart: new Date(start),
+      periodEnd: new Date(end),
+    });
+
+    await billing.recordPaidInvoice(facts(1, '2026-12-20T00:00:00Z', '2027-01-20T00:00:00Z'));
+    await billing.recordPaidInvoice(facts(2, '2027-01-20T00:00:00Z', '2027-02-20T00:00:00Z'));
+
+    const cycles = (await prisma.entitlement.findMany({ include: { cycle: true } })).map((e) => e.cycle!.number).sort();
+    expect(cycles).toEqual([1, 2]);
+  });
+});
+
+describe('stock receipts', () => {
+  it('serve backorders oldest first, and a still-short retry raises no second incident', async () => {
+    for (let i = 0; i < 3; i++) await subscribe({ price: 'price_m' });
+    const c1 = await cycle(1);
+    const ents = await prisma.entitlement.findMany({ where: { cycleId: c1.id }, orderBy: { createdAt: 'asc' } });
+    // Drain the title, then put the three entitlements back in the backorder queue.
+    const { available } = await inventory.position(c1.titleId!);
+    await prisma.entitlement.updateMany({ where: { cycleId: c1.id }, data: { status: 'PENDING' } });
+    await prisma.inventoryMovement.create({ data: { titleId: c1.titleId!, qty: -(available + 3), reason: 'ADJUSTMENT' } });
+    for (const e of ents) await app.get(EntitlementsService).reserve(e.id);
+    expect(await prisma.incident.count({ where: { kind: 'OVERSELL' } })).toBe(3);
+
+    const first = await fulfillment.receiveStock(c1.titleId!, 1);
+    const second = await fulfillment.receiveStock(c1.titleId!, 1);
+
+    expect(first).toEqual({ received: 1, served: 1, stillWaiting: 2 });
+    expect(second).toEqual({ received: 1, served: 1, stillWaiting: 1 });
+    const statuses = (await prisma.entitlement.findMany({ where: { id: { in: ents.map((e) => e.id) } } }))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((e) => e.status);
+    expect(statuses).toEqual(['RESERVED', 'RESERVED', 'BACKORDER']); // oldest served first
+    expect(await prisma.incident.count({ where: { kind: 'OVERSELL' } })).toBe(3); // no duplicates
+  });
+});
 
 describe('cycle opening', () => {
   it('announcing the title reserves the pending entitlements of that cycle', async () => {

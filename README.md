@@ -30,4 +30,4 @@ NestJS 11 · Prisma 7 · PostgreSQL 16 · BullMQ + Redis · Stripe · Vitest (in
 
 ## Status
 
-Done: domain model, concurrency-safe reservations, idempotent webhook ingestion, the Stripe billing adapter (paid and failed invoices, cancellations, test-mode price sync) and fulfillment (cycle opening, per-customer batches with frozen addresses, dispatch through a BullMQ queue, carrier tracking, reships charged to their root cause). Next: weekly Slack reports built from incidents.
+Done: domain model, concurrency-safe reservations, idempotent webhook ingestion, the Stripe billing adapter (paid and failed invoices, cancellations, test-mode price sync) and fulfillment (cycle opening, per-customer batches with frozen addresses, dispatch through a BullMQ queue, carrier tracking, reships charged to their root cause). A deterministic simulator runs the demo company day by day through the same services (signups, renewals, failed payments, cancellations, oversells, late batches, lost and returned packages, restocks), and its runs are tested against business invariants. Next: weekly Slack reports built from incidents.

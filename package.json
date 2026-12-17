@@ -13,6 +13,7 @@
     "start": "node dist/main.js",
     "dev": "nest start --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "prisma generate",
     "test": "vitest run",
     "stripe:sync": "tsx src/stripe-sync.ts"
   },

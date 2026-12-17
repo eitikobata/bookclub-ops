@@ -1,6 +1,7 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
+import { SimulatorService } from '../simulator/simulator.service.ts';
 import { FulfillmentService } from './fulfillment.service.ts';
 
 export const FULFILLMENT_QUEUE = 'fulfillment';
@@ -8,12 +9,36 @@ export const FULFILLMENT_QUEUE = 'fulfillment';
 export type FulfillmentJob =
   | { name: 'open-cycle'; data: { cycleId: string; titleId?: string } }
   | { name: 'create-batch'; data: { cycleId: string } }
-  | { name: 'dispatch-batch'; data: { batchId: string } };
+  | { name: 'dispatch-batch'; data: { batchId: string } }
+  | { name: 'simulate'; data: { days: number } };
+
+const SIMULATOR_SCHEDULER = 'simulator-tick';
 
 /** Producer: the only place jobs are added, with retry and cleanup policy in one spot. */
 @Injectable()
-export class FulfillmentQueue {
+export class FulfillmentQueue implements OnModuleInit {
+  private readonly logger = new Logger(FulfillmentQueue.name);
+
   constructor(@InjectQueue(FULFILLMENT_QUEUE) private readonly queue: Queue) {}
+
+  /**
+   * SIMULATOR_EVERY_MINUTES=N advances the demo company one simulated day every N minutes.
+   * Unset (the default) removes the schedule.
+   */
+  async onModuleInit() {
+    const minutes = Number(process.env.SIMULATOR_EVERY_MINUTES);
+    try {
+      if (minutes > 0) {
+        await this.queue.upsertJobScheduler(SIMULATOR_SCHEDULER, { every: minutes * 60_000 }, { name: 'simulate', data: { days: 1 } });
+        this.logger.log(`simulator scheduled every ${minutes} min`);
+      } else {
+        await this.queue.removeJobScheduler(SIMULATOR_SCHEDULER);
+      }
+    } catch (e) {
+      // Redis down at boot: the API still starts; the schedule is applied on the next boot.
+      this.logger.error(`could not update the simulator schedule: ${(e as Error).message}`);
+    }
+  }
 
   async add(job: FulfillmentJob) {
     const added = await this.queue.add(job.name, job.data, {
@@ -44,7 +69,10 @@ export class FulfillmentQueue {
 export class FulfillmentProcessor extends WorkerHost {
   private readonly logger = new Logger(FulfillmentProcessor.name);
 
-  constructor(private readonly fulfillment: FulfillmentService) {
+  constructor(
+    private readonly fulfillment: FulfillmentService,
+    private readonly simulator: SimulatorService,
+  ) {
     super();
   }
 
@@ -61,6 +89,10 @@ export class FulfillmentProcessor extends WorkerHost {
         return this.fulfillment.createBatch((job.data as { cycleId: string }).cycleId);
       case 'dispatch-batch':
         return this.fulfillment.dispatchBatch((job.data as { batchId: string }).batchId);
+      case 'simulate': {
+        const reports = await this.simulator.run((job.data as { days: number }).days);
+        return { days: reports.length, last: reports.at(-1) ?? null };
+      }
       default:
         throw new Error(`Unknown job: ${job.name}`);
     }

@@ -63,15 +63,17 @@ export class BillingService {
         update: { status: 'SUCCEEDED', amountCents: facts.amountCents },
       });
 
-      // Cycles covered by the period: the cycle open at the period start, then the next ones.
-      // Yearly subscribers only get cycles that already exist; later cycles are granted when
-      // they are opened (cycle opening job, phase 2).
+      // Cycles covered by the period: the next cycles, from the one open at the period start,
+      // that this subscription has not received yet. (A customer who signs up before a cycle
+      // starts and renews inside it still gets one new cycle per payment.) Yearly subscribers
+      // only get cycles that already exist; later ones are granted when they open.
       const cyclesCovered = planVersion.interval === 'YEAR' ? 12 : 1;
       const cycles = await tx.cycle.findMany({
         where: {
           clubId: planVersion.plan.clubId,
           marketId: planVersion.plan.marketId,
           endsAt: { gt: facts.periodStart },
+          entitlements: { none: { source: 'SUBSCRIPTION', sourceId: subscription.id } },
         },
         orderBy: { number: 'asc' },
         take: cyclesCovered,

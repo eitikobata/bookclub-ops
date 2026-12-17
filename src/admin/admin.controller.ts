@@ -3,6 +3,7 @@ import { ShipmentStatus } from '../generated/prisma/client.ts';
 import { FulfillmentQueue } from '../fulfillment/fulfillment.queue.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { SimulatorService } from '../simulator/simulator.service.ts';
 import { AdminGuard } from './admin.guard.ts';
 
 const CARRIER_STATUSES: ShipmentStatus[] = ['IN_TRANSIT', 'DELIVERED', 'RETURNED', 'LOST'];
@@ -15,6 +16,7 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly queue: FulfillmentQueue,
     private readonly fulfillment: FulfillmentService,
+    private readonly simulator: SimulatorService,
   ) {}
 
   @Get('cycles')
@@ -74,6 +76,26 @@ export class AdminController {
     const at = body.at ? new Date(body.at) : new Date();
     if (Number.isNaN(at.getTime())) throw new BadRequestException('at must be an ISO date');
     return this.fulfillment.recordShipmentEvent(id, status, at);
+  }
+
+  @Post('titles/:id/stock')
+  receiveStock(@Param('id') titleId: string, @Body() body: { qty?: number }) {
+    const qty = Number(body?.qty);
+    if (!Number.isInteger(qty) || qty <= 0) throw new BadRequestException('qty must be a positive integer');
+    return this.fulfillment.receiveStock(titleId, qty);
+  }
+
+  @Get('simulator')
+  async simulatorState() {
+    return (await this.simulator.state()) ?? { started: false };
+  }
+
+  /** Advances the demo company N simulated days (in the background). */
+  @Post('simulator/run')
+  runSimulator(@Body() body: { days?: number }) {
+    const days = Number(body?.days ?? 1);
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new BadRequestException('days must be 1 to 365');
+    return this.queue.add({ name: 'simulate', data: { days } });
   }
 
   @Post('shipments/:id/reship')
