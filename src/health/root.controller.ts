@@ -10,6 +10,7 @@ export class RootController {
       endpoints: {
         health: 'GET /health',
         stripeWebhook: 'POST /webhooks/stripe',
+        admin: '/admin/* (x-admin-key header)',
       },
     };
   }

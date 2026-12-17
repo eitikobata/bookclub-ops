@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { recordAddress } from '../customers/address.ts';
 import { Prisma } from '../generated/prisma/client.ts';
 import { EntitlementsService, ReserveResult } from '../entitlements/entitlements.service.ts';
 import { IncidentsService } from '../incidents/incidents.service.ts';
@@ -209,7 +210,10 @@ export class BillingService {
     const ref = await tx.customerRef.findUnique({
       where: { provider_externalId: { provider, externalId: c.externalId } },
     });
-    if (ref) return ref.customerId;
+    if (ref) {
+      if (c.shippingAddress) await recordAddress(tx, ref.customerId, c.shippingAddress);
+      return ref.customerId;
+    }
 
     const email = c.email.trim().toLowerCase();
     const customer =
@@ -221,6 +225,7 @@ export class BillingService {
       create: { customerId: customer.id, provider, externalId: c.externalId },
       update: { externalId: c.externalId },
     });
+    if (c.shippingAddress) await recordAddress(tx, customer.id, c.shippingAddress);
     return customer.id;
   }
 }

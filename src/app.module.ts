@@ -1,6 +1,11 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
+import { AdminController } from './admin/admin.controller.ts';
+import { AdminGuard } from './admin/admin.guard.ts';
 import { BillingService } from './billing/billing.service.ts';
 import { EntitlementsService } from './entitlements/entitlements.service.ts';
+import { FULFILLMENT_QUEUE, FulfillmentProcessor, FulfillmentQueue } from './fulfillment/fulfillment.queue.ts';
+import { FulfillmentService } from './fulfillment/fulfillment.service.ts';
 import { HealthController } from './health/health.controller.ts';
 import { RootController } from './health/root.controller.ts';
 import { IncidentsService } from './incidents/incidents.service.ts';
@@ -8,10 +13,27 @@ import { InboundEventsService } from './integrations/inbound-events.service.ts';
 import { StripeWebhookController } from './integrations/stripe/stripe-webhook.controller.ts';
 import { InventoryService } from './inventory/inventory.service.ts';
 import { PrismaModule } from './prisma/prisma.module.ts';
+import { redisConnection } from './queue/redis.ts';
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [RootController, HealthController, StripeWebhookController],
-  providers: [InventoryService, IncidentsService, EntitlementsService, InboundEventsService, BillingService],
+  imports: [
+    PrismaModule,
+    BullModule.forRootAsync({
+      useFactory: () => ({ connection: redisConnection(), prefix: process.env.QUEUE_PREFIX ?? 'bookclub' }),
+    }),
+    BullModule.registerQueue({ name: FULFILLMENT_QUEUE }),
+  ],
+  controllers: [RootController, HealthController, StripeWebhookController, AdminController],
+  providers: [
+    InventoryService,
+    IncidentsService,
+    EntitlementsService,
+    InboundEventsService,
+    BillingService,
+    FulfillmentService,
+    FulfillmentQueue,
+    FulfillmentProcessor,
+    AdminGuard,
+  ],
 })
 export class AppModule {}

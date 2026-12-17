@@ -1,0 +1,84 @@
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { ShipmentStatus } from '../generated/prisma/client.ts';
+import { FulfillmentQueue } from '../fulfillment/fulfillment.queue.ts';
+import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
+import { PrismaService } from '../prisma/prisma.service.ts';
+import { AdminGuard } from './admin.guard.ts';
+
+const CARRIER_STATUSES: ShipmentStatus[] = ['IN_TRANSIT', 'DELIVERED', 'RETURNED', 'LOST'];
+
+/** Operations console API. Heavy work goes through the fulfillment queue. */
+@Controller('admin')
+@UseGuards(AdminGuard)
+export class AdminController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly queue: FulfillmentQueue,
+    private readonly fulfillment: FulfillmentService,
+  ) {}
+
+  @Get('cycles')
+  listCycles(@Query('club') club?: string, @Query('market') market?: string) {
+    return this.prisma.cycle.findMany({
+      where: {
+        club: club ? { slug: club } : undefined,
+        market: market ? { code: market.toUpperCase() as 'US' | 'BR' } : undefined,
+      },
+      orderBy: [{ club: { slug: 'asc' } }, { market: { code: 'asc' } }, { number: 'asc' }],
+      select: {
+        id: true,
+        number: true,
+        startsAt: true,
+        endsAt: true,
+        club: { select: { slug: true } },
+        market: { select: { code: true } },
+        title: { select: { id: true, sku: true } },
+      },
+    });
+  }
+
+  @Get('cycles/:id')
+  cycleSummary(@Param('id') id: string) {
+    return this.fulfillment.cycleSummary(id);
+  }
+
+  @Post('cycles/:id/open')
+  openCycle(@Param('id') cycleId: string, @Body() body: { titleId?: string } = {}) {
+    return this.queue.add({ name: 'open-cycle', data: { cycleId, titleId: body?.titleId } });
+  }
+
+  @Post('cycles/:id/batches')
+  createBatch(@Param('id') cycleId: string) {
+    return this.queue.add({ name: 'create-batch', data: { cycleId } });
+  }
+
+  @Post('batches/:id/dispatch')
+  dispatch(@Param('id') batchId: string) {
+    return this.queue.add({ name: 'dispatch-batch', data: { batchId } });
+  }
+
+  @Get('jobs/:id')
+  async job(@Param('id') id: string) {
+    const status = await this.queue.status(id);
+    if (!status) throw new NotFoundException(`Job not found: ${id}`);
+    return status;
+  }
+
+  /** Carrier status update (the demo has no real carrier, so it is posted here). */
+  @Post('shipments/:id/events')
+  shipmentEvent(@Param('id') id: string, @Body() body: { status?: string; at?: string }) {
+    const status = body?.status as ShipmentStatus;
+    if (!CARRIER_STATUSES.includes(status)) {
+      throw new BadRequestException(`status must be one of ${CARRIER_STATUSES.join(', ')}`);
+    }
+    const at = body.at ? new Date(body.at) : new Date();
+    if (Number.isNaN(at.getTime())) throw new BadRequestException('at must be an ISO date');
+    return this.fulfillment.recordShipmentEvent(id, status, at);
+  }
+
+  @Post('shipments/:id/reship')
+  reship(@Param('id') id: string, @Body() body: { causeCode?: string }) {
+    if (!body?.causeCode) throw new BadRequestException('causeCode is required');
+    return this.fulfillment.reship(id, body.causeCode);
+  }
+}

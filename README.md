@@ -26,8 +26,8 @@ Subscription businesses often run on disconnected tools: one for billing, one fo
 
 ## Stack
 
-NestJS 11 · Prisma 7 · PostgreSQL 16 · Vitest (integration tests against a real database)
+NestJS 11 · Prisma 7 · PostgreSQL 16 · BullMQ + Redis · Stripe · Vitest (integration tests against real Postgres and Redis)
 
 ## Status
 
-Phase 1 in progress: domain model, concurrency-safe reservations, idempotent webhook ingestion and the Stripe billing adapter (paid and failed invoices, cancellations, test-mode price sync). Next: cycle batching and shipments (BullMQ), and weekly Slack reports built from incidents.
+Done: domain model, concurrency-safe reservations, idempotent webhook ingestion, the Stripe billing adapter (paid and failed invoices, cancellations, test-mode price sync) and fulfillment (cycle opening, per-customer batches with frozen addresses, dispatch through a BullMQ queue, carrier tracking, reships charged to their root cause). Next: weekly Slack reports built from incidents.

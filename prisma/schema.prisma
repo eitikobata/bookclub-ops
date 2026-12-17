@@ -54,6 +54,7 @@ model Customer {
   entitlements  Entitlement[]
   payments      Payment[]
   tickets       Ticket[]
+  shipments     Shipment[]
 
   @@unique([marketId, email])
 }
@@ -280,11 +281,12 @@ enum BatchStatus {
 }
 
 model Batch {
-  id        String      @id @default(uuid())
-  cycleId   String
-  status    BatchStatus @default(OPEN)
-  createdAt DateTime    @default(now())
-  closedAt  DateTime?
+  id           String      @id @default(uuid())
+  cycleId      String
+  status       BatchStatus @default(OPEN)
+  createdAt    DateTime    @default(now())
+  closedAt     DateTime?
+  dispatchedAt DateTime?
 
   cycle     Cycle      @relation(fields: [cycleId], references: [id])
   shipments Shipment[]
@@ -301,7 +303,8 @@ enum ShipmentStatus {
 
 model Shipment {
   id              String         @id @default(uuid())
-  batchId         String?
+  batchId         String? // null for reships
+  customerId      String
   addressSnapshot Json // address frozen at shipping time
   carrier         String?
   tracking        String?
@@ -309,10 +312,14 @@ model Shipment {
   createdAt       DateTime       @default(now())
 
   batch       Batch?          @relation(fields: [batchId], references: [id])
+  customer    Customer        @relation(fields: [customerId], references: [id])
   items       ShipmentItem[]
   events      ShipmentEvent[]
   reshipsFrom Reship[]        @relation("original")
   reshipsTo   Reship[]        @relation("replacement")
+
+  @@unique([batchId, customerId]) // one package per customer per batch
+  @@index([tracking])
 }
 
 model ShipmentItem {
@@ -430,6 +437,8 @@ enum IncidentKind {
   RESHIP
   CANCELLATION
   PAYMENT_FAILURE
+  FULFILLMENT_BLOCKED // could not ship (e.g. no valid address)
+  LATE_DISPATCH // batch left after the cycle window
 }
 
 enum ClassifiedBy {

@@ -1,25 +1,17 @@
-import 'reflect-metadata';
 import { INestApplication } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
 import Stripe from 'stripe';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AppModule } from '../src/app.module.ts';
 import { seedDemo } from '../src/demo/seed-data.ts';
 import { PrismaService } from '../src/prisma/prisma.service.ts';
+import { createTestApp, WEBHOOK_SECRET as SECRET } from './app.ts';
 import { resetDb } from './helpers.ts';
 
-const SECRET = 'whsec_test_secret';
 let app: INestApplication;
 let prisma: PrismaService;
 let baseUrl: string;
 
 beforeAll(async () => {
-  process.env.DATABASE_URL = process.env.DATABASE_URL_TEST ?? process.env.DATABASE_URL;
-  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
-  app = await NestFactory.create(AppModule, { rawBody: true, logger: false });
-  await app.listen(0);
-  baseUrl = (await app.getUrl()).replace('[::1]', 'localhost');
-  prisma = app.get(PrismaService);
+  ({ app, prisma, baseUrl } = await createTestApp());
 });
 afterAll(() => app.close());
 
@@ -37,8 +29,11 @@ async function linkPrice(priceId: string, planName: string) {
 
 const ts = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
 
-function invoice(o: { id: string; price: string; start: string; end: string; status?: 'paid' | 'open'; sub?: string }) {
+type Shipping = { name: string; address: Record<string, string | null> };
+function invoice(o: { id: string; price: string; start: string; end: string; status?: 'paid' | 'open'; sub?: string; shipping?: Shipping }) {
   return {
+    customer_shipping: o.shipping ?? null,
+    customer_address: null,
     id: o.id,
     object: 'invoice',
     status: o.status ?? 'paid',
@@ -114,6 +109,20 @@ describe('Stripe webhook', () => {
     expect(ents).toHaveLength(1);
     expect(ents[0]).toMatchObject({ status: 'RESERVED', source: 'SUBSCRIPTION', sourceId: sub.id });
     expect(ents[0].cycle?.number).toBe(1); // the cycle open on Jan 15
+  });
+
+  it('stores the shipping address collected at checkout', async () => {
+    const shipping = {
+      name: 'Ada Lovelace',
+      address: { line1: '12 Elm St', line2: 'Apt 3', city: 'Springfield', state: 'IL', postal_code: '62701', country: 'US' },
+    };
+    await send(event('evt_ship', 'invoice.paid', invoice({ id: 'in_s', price: 'price_agora_month', start: '2027-01-15', end: '2027-02-15', shipping })));
+
+    const customer = await prisma.customer.findFirstOrThrow({ include: { addresses: true } });
+    expect(customer.name).toBe('Ada Lovelace');
+    expect(customer.addresses).toEqual([
+      expect.objectContaining({ line1: '12 Elm St', line2: 'Apt 3', region: 'IL', postalCode: '62701', country: 'US', valid: true }),
+    ]);
   });
 
   it('a redelivered event changes nothing', async () => {

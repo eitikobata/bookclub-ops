@@ -1,5 +1,6 @@
 import type Stripe from 'stripe';
 import { CancellationFacts, InvoiceFacts } from '../../billing/billing.types.ts';
+import type { PostalAddress } from '../../customers/address.ts';
 
 /**
  * Translates Stripe payloads (API version 2026-11-18) into provider-agnostic billing facts.
@@ -10,6 +11,20 @@ const idOf = (v: string | { id: string } | null | undefined): string | null =>
   v == null ? null : typeof v === 'string' ? v : v.id;
 
 export class StripeMappingError extends Error {}
+
+/** Prefers the shipping address collected at checkout, then the billing address. */
+function addressOf(invoice: Stripe.Invoice): PostalAddress | null {
+  const a = invoice.customer_shipping?.address ?? invoice.customer_address;
+  if (!a) return null;
+  return {
+    line1: a.line1,
+    line2: a.line2,
+    city: a.city,
+    region: a.state,
+    postalCode: a.postal_code,
+    country: a.country,
+  };
+}
 
 export function invoiceToFacts(invoice: Stripe.Invoice): InvoiceFacts {
   const subscriptionId = idOf(invoice.parent?.subscription_details?.subscription);
@@ -30,7 +45,12 @@ export function invoiceToFacts(invoice: Stripe.Invoice): InvoiceFacts {
     invoiceExternalId: invoice.id!,
     subscriptionExternalId: subscriptionId,
     priceExternalId: priceId,
-    customer: { externalId: customerId, email: invoice.customer_email, name: invoice.customer_name },
+    customer: {
+      externalId: customerId,
+      email: invoice.customer_email,
+      name: invoice.customer_shipping?.name ?? invoice.customer_name,
+      shippingAddress: addressOf(invoice),
+    },
     amountCents: invoice.status === 'paid' ? invoice.amount_paid : invoice.amount_due,
     currency: invoice.currency.toUpperCase(),
     periodStart: new Date(line.period.start * 1000),

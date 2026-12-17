@@ -1,3 +1,4 @@
+import type { PostalAddress } from '../customers/address.ts';
 import { Provider } from '../generated/prisma/client.ts';
 
 /**
@@ -8,6 +9,7 @@ export interface BillingCustomer {
   externalId: string;
   email: string;
   name: string | null;
+  shippingAddress: PostalAddress | null;
 }
 
 export interface InvoiceFacts {
