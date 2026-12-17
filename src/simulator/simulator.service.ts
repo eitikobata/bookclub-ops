@@ -7,6 +7,7 @@ import { MarketCode, Provider } from '../generated/prisma/client.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { poisson, streamFor } from './random.ts';
+import { clock } from '../common/clock.ts';
 
 const DAY = 24 * 3600 * 1000;
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * DAY);
@@ -87,7 +88,9 @@ export class SimulatorService {
     const reports: DayReport[] = [];
     for (let i = 0; i < days; i++) {
       const day = state.day + i;
-      reports.push(await this.simulateDay(state.seed, day, addDays(state.startDate, day)));
+      const today = addDays(state.startDate, day);
+      // Everything recorded during this simulated day carries the simulated date.
+      reports.push(await clock.runAt(today, () => this.simulateDay(state.seed, day, today)));
       await this.prisma.simulationState.update({ where: { id: 1 }, data: { day: day + 1 } });
     }
     return reports;

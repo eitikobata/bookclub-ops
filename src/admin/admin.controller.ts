@@ -2,9 +2,11 @@ import { BadRequestException, Body, Controller, Get, NotFoundException, Param, P
 import { ShipmentStatus } from '../generated/prisma/client.ts';
 import { FulfillmentQueue } from '../fulfillment/fulfillment.queue.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
+import { MetricsService } from '../metrics/metrics.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { SimulatorService } from '../simulator/simulator.service.ts';
 import { AdminGuard } from './admin.guard.ts';
+import { clock } from '../common/clock.ts';
 
 const CARRIER_STATUSES: ShipmentStatus[] = ['IN_TRANSIT', 'DELIVERED', 'RETURNED', 'LOST'];
 
@@ -17,7 +19,26 @@ export class AdminController {
     private readonly queue: FulfillmentQueue,
     private readonly fulfillment: FulfillmentService,
     private readonly simulator: SimulatorService,
+    private readonly metrics: MetricsService,
   ) {}
+
+  /** Operational metrics for [from, to). Dates as YYYY-MM-DD; default: the 30 days before business today. */
+  @Get('metrics')
+  overview(@Query('from') from?: string, @Query('to') to?: string) {
+    const parse = (v: string | undefined, name: string) => {
+      if (v === undefined) return undefined;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new BadRequestException(`${name} must be YYYY-MM-DD`);
+      const d = new Date(`${v}T00:00:00Z`);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException(`${name} is not a valid date`);
+      return d;
+    };
+    const range = { from: parse(from, 'from'), to: parse(to, 'to') };
+    if (range.from && range.to && !(range.from < range.to)) throw new BadRequestException('from must be before to');
+    return this.metrics.overview(range).catch((e) => {
+      if (e instanceof RangeError) throw new BadRequestException(e.message);
+      throw e;
+    });
+  }
 
   @Get('cycles')
   listCycles(@Query('club') club?: string, @Query('market') market?: string) {
@@ -73,7 +94,7 @@ export class AdminController {
     if (!CARRIER_STATUSES.includes(status)) {
       throw new BadRequestException(`status must be one of ${CARRIER_STATUSES.join(', ')}`);
     }
-    const at = body.at ? new Date(body.at) : new Date();
+    const at = body.at ? new Date(body.at) : clock.now();
     if (Number.isNaN(at.getTime())) throw new BadRequestException('at must be an ISO date');
     return this.fulfillment.recordShipmentEvent(id, status, at);
   }

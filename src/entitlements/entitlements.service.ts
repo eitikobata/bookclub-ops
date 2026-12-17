@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { IncidentsService } from '../incidents/incidents.service.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { clock } from '../common/clock.ts';
 
 export type ReserveResult =
   | { outcome: 'RESERVED'; available: number }
@@ -41,7 +42,7 @@ export class EntitlementsService {
       if (available > 0) {
         await tx.entitlement.update({
           where: { id: ent.id },
-          data: { status: 'RESERVED', reservedAt: new Date() },
+          data: { status: 'RESERVED', reservedAt: clock.now() },
         });
         return { outcome: 'RESERVED', available: available - 1 };
       }

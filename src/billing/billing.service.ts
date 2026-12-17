@@ -5,6 +5,7 @@ import { EntitlementsService, ReserveResult } from '../entitlements/entitlements
 import { IncidentsService } from '../incidents/incidents.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { BillingCustomer, CancellationFacts, InvoiceFacts, UnknownPriceError } from './billing.types.ts';
+import { clock } from '../common/clock.ts';
 
 type Tx = Prisma.TransactionClient;
 
@@ -59,8 +60,9 @@ export class BillingService {
           amountCents: facts.amountCents,
           currency: facts.currency,
           status: 'SUCCEEDED',
+          at: clock.now(),
         },
-        update: { status: 'SUCCEEDED', amountCents: facts.amountCents },
+        update: { status: 'SUCCEEDED', amountCents: facts.amountCents, at: clock.now() },
       });
 
       // Cycles covered by the period: the next cycles, from the one open at the period start,
@@ -123,8 +125,9 @@ export class BillingService {
           currency: facts.currency,
           status: 'FAILED',
           causeCode: 'PAYMENT_FAILED',
+          at: clock.now(),
         },
-        update: { status: 'FAILED', causeCode: 'PAYMENT_FAILED' },
+        update: { status: 'FAILED', causeCode: 'PAYMENT_FAILED', at: clock.now() },
       });
 
       await tx.subscription.updateMany({

@@ -2,6 +2,18 @@ import { Injectable } from '@nestjs/common';
 import { IncidentKind, Sector } from '../generated/prisma/client.ts';
 import type { Db } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { clock } from '../common/clock.ts';
+
+/**
+ * Estimated handling cost per incident when the caller has no exact figure (demo assumptions,
+ * in cents): a customer contact, a split shipment, a "where is my order" ticket.
+ * Reships, failed charges and cancellations carry their exact cost instead.
+ */
+export const ESTIMATED_COST_CENTS: Partial<Record<IncidentKind, Record<string, number>>> = {
+  OVERSELL: { USD: 800, BRL: 2400 }, // contact + split shipment when stock arrives
+  FULFILLMENT_BLOCKED: { USD: 300, BRL: 900 }, // contact to fix the address
+  LATE_DISPATCH: { USD: 200, BRL: 600 }, // per package: "where is my book" contacts
+};
 
 export interface RecordIncidentInput {
   marketId: string;
@@ -9,7 +21,8 @@ export interface RecordIncidentInput {
   refId: string;
   surfacedIn: Sector;
   causeCode: string;
-  costCents?: number;
+  costCents?: number; // exact cost; when absent the estimate for the kind is used
+  units?: number; // multiplies the estimate (e.g. packages in a late batch)
   currency: string;
 }
 
@@ -33,9 +46,10 @@ export class IncidentsService {
         surfacedIn: input.surfacedIn,
         causeCode: cause.code,
         originSector: cause.originSector,
-        costCents: input.costCents ?? 0,
+        costCents: input.costCents ?? (ESTIMATED_COST_CENTS[input.kind]?.[input.currency] ?? 0) * (input.units ?? 1),
         currency: input.currency,
         classifiedBy: 'RULE',
+        at: clock.now(),
       },
     });
   }

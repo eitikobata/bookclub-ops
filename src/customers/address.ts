@@ -1,4 +1,5 @@
 import type { Db } from '../inventory/inventory.service.ts';
+import { clock } from '../common/clock.ts';
 
 export interface PostalAddress {
   line1: string | null;
@@ -42,7 +43,7 @@ export async function recordAddress(db: Db, customerId: string, a: PostalAddress
       postalCode: norm(a.postalCode),
       country: norm(a.country).toUpperCase(),
       valid,
-      validatedAt: new Date(),
+      validatedAt: clock.now(),
     },
   });
 }

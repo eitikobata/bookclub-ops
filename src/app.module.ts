@@ -14,6 +14,7 @@ import { StripeWebhookController } from './integrations/stripe/stripe-webhook.co
 import { InventoryService } from './inventory/inventory.service.ts';
 import { PrismaModule } from './prisma/prisma.module.ts';
 import { redisConnection } from './queue/redis.ts';
+import { MetricsService } from './metrics/metrics.service.ts';
 import { SimulatorService } from './simulator/simulator.service.ts';
 
 @Module({
@@ -35,6 +36,7 @@ import { SimulatorService } from './simulator/simulator.service.ts';
     FulfillmentQueue,
     FulfillmentProcessor,
     SimulatorService,
+    MetricsService,
     AdminGuard,
   ],
 })

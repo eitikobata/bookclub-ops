@@ -6,6 +6,7 @@ import { Prisma, ShipmentStatus } from '../generated/prisma/client.ts';
 import { IncidentsService } from '../incidents/incidents.service.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { clock } from '../common/clock.ts';
 
 /** Estimated cost of sending a replacement package (book + postage), per currency. */
 export const RESHIP_COST_CENTS: Record<string, number> = { USD: 1500, BRL: 4500 };
@@ -78,7 +79,7 @@ export class FulfillmentService {
   // ───────────── Stock ─────────────
 
   /** Records a supplier delivery and serves waiting backorders, oldest first. */
-  async receiveStock(titleId: string, qty: number, at = new Date(), note?: string) {
+  async receiveStock(titleId: string, qty: number, at = clock.now(), note?: string) {
     if (!Number.isInteger(qty) || qty <= 0) throw new ConflictException('qty must be a positive integer');
     await this.prisma.inventoryMovement.create({ data: { titleId, qty, reason: 'RECEIVED', note, at } });
     const waiting = await this.prisma.entitlement.findMany({
@@ -98,7 +99,7 @@ export class FulfillmentService {
    * out and raise a FULFILLMENT_BLOCKED incident (once) originating in REGISTRATION.
    * The cycle row is locked so two batch runs can never pack the same entitlement.
    */
-  async createBatch(cycleId: string, now = new Date()) {
+  async createBatch(cycleId: string, now = clock.now()) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Cycle" WHERE id = ${cycleId} FOR UPDATE`;
       const cycle = await tx.cycle.findUnique({ where: { id: cycleId }, include: { market: true } });
@@ -154,7 +155,7 @@ export class FulfillmentService {
    * become SHIPPED. Dispatching after the cycle window raises a BATCH_LATE incident.
    * Only a CLOSED batch can be dispatched, so running it twice changes nothing.
    */
-  async dispatchBatch(batchId: string, now = new Date()) {
+  async dispatchBatch(batchId: string, now = clock.now()) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Batch" WHERE id = ${batchId} FOR UPDATE`;
       const batch = await tx.batch.findUnique({
@@ -182,6 +183,7 @@ export class FulfillmentService {
             refId: batch.id,
             surfacedIn: 'LOGISTICS',
             causeCode: 'BATCH_LATE',
+            units: batch.shipments.length,
             currency: batch.cycle.market.currency,
           },
           tx,
@@ -197,7 +199,7 @@ export class FulfillmentService {
    * Applies a carrier status update. DELIVERED closes the entitlements; RETURNED puts the
    * books back in stock. Updates are ignored once the package reached a final state.
    */
-  async recordShipmentEvent(shipmentId: string, status: ShipmentStatus, at = new Date()) {
+  async recordShipmentEvent(shipmentId: string, status: ShipmentStatus, at = clock.now()) {
     return this.prisma.$transaction(async (tx) => {
       const shipment = await tx.shipment.findUnique({ where: { id: shipmentId }, include: { items: { include: { entitlement: true } } } });
       if (!shipment) throw new NotFoundException(`Shipment not found: ${shipmentId}`);
@@ -217,7 +219,7 @@ export class FulfillmentService {
         for (const { entitlement } of shipment.items) {
           if (!entitlement.titleId) continue;
           await tx.inventoryMovement.create({
-            data: { titleId: entitlement.titleId, qty: 1, reason: 'RETURNED', refType: 'shipment', refId: shipmentId },
+            data: { titleId: entitlement.titleId, qty: 1, reason: 'RETURNED', refType: 'shipment', refId: shipmentId, at },
           });
         }
       }
@@ -230,7 +232,7 @@ export class FulfillmentService {
    * Takes a fresh copy from stock (fails with 409 if there is none) and records the cost
    * as a RESHIP incident attributed to where the cause originated.
    */
-  async reship(shipmentId: string, causeCode: string, now = new Date()) {
+  async reship(shipmentId: string, causeCode: string, now = clock.now()) {
     return this.prisma.$transaction(async (tx) => {
       const original = await tx.shipment.findUnique({
         where: { id: shipmentId },
