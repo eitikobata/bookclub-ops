@@ -30,4 +30,4 @@ NestJS 11 · Prisma 7 · PostgreSQL 16 · Vitest (integration tests against a re
 
 ## Status
 
-Phase 1 in progress: domain model, entitlement reservation and webhook ingestion. Next: Stripe adapter, cycle batching and shipments (BullMQ), and weekly Slack reports built from incidents.
+Phase 1 in progress: domain model, concurrency-safe reservations, idempotent webhook ingestion and the Stripe billing adapter (paid and failed invoices, cancellations, test-mode price sync). Next: cycle batching and shipments (BullMQ), and weekly Slack reports built from incidents.

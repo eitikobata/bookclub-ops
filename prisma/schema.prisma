@@ -132,11 +132,23 @@ model PlanVersion {
   interval   BillingInterval
   validFrom  DateTime
 
-  plan          Plan           @relation(fields: [planId], references: [id])
-  benefits      PlanBenefit[]
-  subscriptions Subscription[]
+  plan           Plan            @relation(fields: [planId], references: [id])
+  benefits       PlanBenefit[]
+  subscriptions  Subscription[]
+  externalPrices ExternalPrice[]
 
   @@unique([planId, version])
+}
+
+// Maps a billing provider's price (e.g. Stripe price_...) to the plan version it sells.
+model ExternalPrice {
+  provider      Provider
+  externalId    String
+  planVersionId String
+
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id])
+
+  @@id([provider, externalId])
 }
 
 enum BenefitKind {
@@ -209,13 +221,18 @@ model Subscription {
   id            String             @id @default(uuid())
   customerId    String
   planVersionId String
+  provider      Provider? // billing provider that owns it, null if created internally
+  externalId    String? // e.g. Stripe sub_...
   status        SubscriptionStatus @default(ACTIVE)
   startedAt     DateTime           @default(now())
+  paidThrough   DateTime?
   canceledAt    DateTime?
   cancelCause   String? // Cause.code
 
   customer    Customer    @relation(fields: [customerId], references: [id])
   planVersion PlanVersion @relation(fields: [planVersionId], references: [id])
+
+  @@unique([provider, externalId])
 }
 
 enum EntitlementSource {
@@ -249,6 +266,7 @@ model Entitlement {
   title         Title?         @relation(fields: [titleId], references: [id])
   shipmentItems ShipmentItem[]
 
+  @@unique([source, sourceId, cycleId]) // one entitlement per subscription per cycle
   @@index([titleId, status])
   @@index([customerId])
 }
@@ -411,6 +429,7 @@ enum IncidentKind {
   REFUND
   RESHIP
   CANCELLATION
+  PAYMENT_FAILURE
 }
 
 enum ClassifiedBy {
