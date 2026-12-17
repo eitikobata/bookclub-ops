@@ -1,0 +1,33 @@
+# bookclub-ops
+
+Integrated operations core for a **fictional** subscription book-club company: three clubs, two markets (US and BR), one source of truth.
+
+## The problem
+
+Subscription businesses often run on disconnected tools: one for billing, one for support, an internal panel for fulfillment, and spreadsheets to glue them together. The symptoms are familiar:
+
+- more copies promised than exist in the warehouse
+- stock in the system drifting from the physical count
+- plans that promise one thing while customers receive another
+- a single customer change (like an email) requiring work in several systems
+- webhooks processed twice
+- support taking the blame for problems that started somewhere else
+
+## The approach
+
+**The entitlement is the source of truth.** "Customer C is owed title T in cycle N" is the record that subscriptions, inventory, fulfillment, support and reporting all read from or write to.
+
+- **Inventory as a ledger.** Stock on hand is the sum of movements, each with a reason and a reference, so every discrepancy can be traced.
+- **Concurrency-safe reservations.** Reserving a copy locks the title row. When stock runs out the entitlement becomes a backorder and an `OVERSELL` incident is raised immediately.
+- **Versioned plans.** Subscribers keep the plan version they were sold.
+- **One customer, many providers.** Billing (Stripe, Guru) and helpdesk (Re:amaze, Airya) are adapters with references back to a single customer record.
+- **Idempotent integrations.** Every webhook goes through one entry point guarded by a unique constraint.
+- **Root-cause incidents.** Every operational cost (oversell, refund, reship, ticket, cancellation) is tagged with where it *surfaced* and where it *originated*. Reports show which sector generates cost, not which one receives complaints.
+
+## Stack
+
+NestJS 11 · Prisma 7 · PostgreSQL 16 · Vitest (integration tests against a real database)
+
+## Status
+
+Phase 1 in progress: domain model, entitlement reservation and webhook ingestion. Next: Stripe adapter, cycle batching and shipments (BullMQ), and weekly Slack reports built from incidents.

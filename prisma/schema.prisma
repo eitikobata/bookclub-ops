@@ -1,0 +1,458 @@
+// Operations core for subscription book clubs (fictional company).
+// The ENTITLEMENT is the source of truth: subscriptions, inventory, fulfillment,
+// support and reporting all read from or write to it.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── IDENTITY ─────────────────────────
+
+enum MarketCode {
+  US
+  BR
+}
+
+model Market {
+  id       String     @id @default(uuid())
+  code     MarketCode @unique
+  currency String // ISO 4217: USD, BRL
+  timezone String // IANA: America/New_York
+
+  customers Customer[]
+  plans     Plan[]
+  cycles    Cycle[]
+  incidents Incident[]
+}
+
+model Club {
+  id   String @id @default(uuid())
+  name String
+  slug String @unique
+
+  plans  Plan[]
+  cycles Cycle[]
+}
+
+model Customer {
+  id        String   @id @default(uuid())
+  marketId  String
+  email     String
+  name      String
+  createdAt DateTime @default(now())
+
+  market        Market         @relation(fields: [marketId], references: [id])
+  refs          CustomerRef[]
+  addresses     Address[]
+  subscriptions Subscription[]
+  entitlements  Entitlement[]
+  payments      Payment[]
+  tickets       Ticket[]
+
+  @@unique([marketId, email])
+}
+
+enum Provider {
+  STRIPE
+  GURU
+  REAMAZE
+  AIRYA
+}
+
+// One customer, many external references. Changing an email is a single update,
+// not a cross-system request.
+model CustomerRef {
+  customerId String
+  provider   Provider
+  externalId String
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@id([customerId, provider])
+  @@unique([provider, externalId])
+}
+
+model Address {
+  id          String    @id @default(uuid())
+  customerId  String
+  line1       String
+  line2       String?
+  city        String
+  region      String
+  postalCode  String
+  country     String
+  valid       Boolean   @default(false)
+  validatedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+}
+
+// ───────────────────────── CATALOG & INVENTORY ─────────────────────────
+
+model Title {
+  id   String @id @default(uuid())
+  sku  String @unique
+  name String
+
+  benefits     PlanBenefit[]
+  cycles       Cycle[]
+  movements    InventoryMovement[]
+  entitlements Entitlement[]
+}
+
+model Plan {
+  id       String @id @default(uuid())
+  clubId   String
+  marketId String
+  name     String
+
+  club     Club          @relation(fields: [clubId], references: [id])
+  market   Market        @relation(fields: [marketId], references: [id])
+  versions PlanVersion[]
+}
+
+enum BillingInterval {
+  MONTH
+  YEAR
+}
+
+// Plans change; existing subscribers keep the version they were sold.
+model PlanVersion {
+  id         String          @id @default(uuid())
+  planId     String
+  version    Int
+  priceCents Int
+  interval   BillingInterval
+  validFrom  DateTime
+
+  plan          Plan           @relation(fields: [planId], references: [id])
+  benefits      PlanBenefit[]
+  subscriptions Subscription[]
+
+  @@unique([planId, version])
+}
+
+enum BenefitKind {
+  CYCLE // one book per cycle; the title comes from the cycle
+  BONUS // fixed gift title
+}
+
+model PlanBenefit {
+  id            String      @id @default(uuid())
+  planVersionId String
+  kind          BenefitKind
+  titleId       String? // required for BONUS, null for CYCLE
+
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id])
+  title       Title?      @relation(fields: [titleId], references: [id])
+}
+
+model Cycle {
+  id       String   @id @default(uuid())
+  clubId   String
+  marketId String
+  number   Int
+  startsAt DateTime
+  endsAt   DateTime
+  titleId  String? // null = to be announced
+
+  club         Club          @relation(fields: [clubId], references: [id])
+  market       Market        @relation(fields: [marketId], references: [id])
+  title        Title?        @relation(fields: [titleId], references: [id])
+  entitlements Entitlement[]
+  batches      Batch[]
+
+  @@unique([clubId, marketId, number])
+}
+
+enum MovementReason {
+  RECEIVED
+  SHIPPED
+  RETURNED
+  ADJUSTMENT // physical count corrected the balance
+  DAMAGED
+}
+
+// Inventory is a ledger: stock on hand is the sum of movements, so every
+// discrepancy with the warehouse can be traced.
+model InventoryMovement {
+  id      String         @id @default(uuid())
+  titleId String
+  qty     Int // positive in, negative out
+  reason  MovementReason
+  refType String?
+  refId   String?
+  note    String?
+  at      DateTime       @default(now())
+
+  title Title @relation(fields: [titleId], references: [id])
+
+  @@index([titleId])
+}
+
+// ───────────────────────── SUBSCRIPTIONS & ENTITLEMENTS ─────────────────────────
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+model Subscription {
+  id            String             @id @default(uuid())
+  customerId    String
+  planVersionId String
+  status        SubscriptionStatus @default(ACTIVE)
+  startedAt     DateTime           @default(now())
+  canceledAt    DateTime?
+  cancelCause   String? // Cause.code
+
+  customer    Customer    @relation(fields: [customerId], references: [id])
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id])
+}
+
+enum EntitlementSource {
+  SUBSCRIPTION
+  BONUS
+  PURCHASE
+}
+
+enum EntitlementStatus {
+  PENDING // title not defined yet
+  RESERVED // a copy is set aside for it
+  BACKORDER // sold without stock: raises an OVERSELL incident
+  SHIPPED
+  DELIVERED
+  CANCELED
+}
+
+model Entitlement {
+  id         String            @id @default(uuid())
+  customerId String
+  source     EntitlementSource
+  sourceId   String // subscription or order that granted it
+  cycleId    String?
+  titleId    String?
+  status     EntitlementStatus @default(PENDING)
+  reservedAt DateTime?
+  createdAt  DateTime          @default(now())
+
+  customer      Customer       @relation(fields: [customerId], references: [id])
+  cycle         Cycle?         @relation(fields: [cycleId], references: [id])
+  title         Title?         @relation(fields: [titleId], references: [id])
+  shipmentItems ShipmentItem[]
+
+  @@index([titleId, status])
+  @@index([customerId])
+}
+
+// ───────────────────────── FULFILLMENT ─────────────────────────
+
+enum BatchStatus {
+  OPEN
+  CLOSED
+  DISPATCHED
+}
+
+model Batch {
+  id        String      @id @default(uuid())
+  cycleId   String
+  status    BatchStatus @default(OPEN)
+  createdAt DateTime    @default(now())
+  closedAt  DateTime?
+
+  cycle     Cycle      @relation(fields: [cycleId], references: [id])
+  shipments Shipment[]
+}
+
+enum ShipmentStatus {
+  LABEL_CREATED
+  IN_TRANSIT
+  DELIVERED
+  RETURNED
+  LOST
+  CANCELED
+}
+
+model Shipment {
+  id              String         @id @default(uuid())
+  batchId         String?
+  addressSnapshot Json // address frozen at shipping time
+  carrier         String?
+  tracking        String?
+  status          ShipmentStatus @default(LABEL_CREATED)
+  createdAt       DateTime       @default(now())
+
+  batch       Batch?          @relation(fields: [batchId], references: [id])
+  items       ShipmentItem[]
+  events      ShipmentEvent[]
+  reshipsFrom Reship[]        @relation("original")
+  reshipsTo   Reship[]        @relation("replacement")
+}
+
+model ShipmentItem {
+  shipmentId    String
+  entitlementId String
+
+  shipment    Shipment    @relation(fields: [shipmentId], references: [id])
+  entitlement Entitlement @relation(fields: [entitlementId], references: [id])
+
+  @@id([shipmentId, entitlementId])
+}
+
+model ShipmentEvent {
+  id         String         @id @default(uuid())
+  shipmentId String
+  status     ShipmentStatus
+  at         DateTime
+  raw        Json?
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id])
+}
+
+model Reship {
+  id                 String   @id @default(uuid())
+  originalShipmentId String
+  newShipmentId      String?
+  causeCode          String
+  createdAt          DateTime @default(now())
+
+  original    Shipment  @relation("original", fields: [originalShipmentId], references: [id])
+  replacement Shipment? @relation("replacement", fields: [newShipmentId], references: [id])
+  cause       Cause     @relation(fields: [causeCode], references: [code])
+}
+
+// ───────────────────────── PAYMENTS & SUPPORT ─────────────────────────
+
+enum PaymentKind {
+  CHARGE
+  REFUND
+}
+
+enum PaymentStatus {
+  SUCCEEDED
+  FAILED
+  PENDING
+}
+
+// Money is always integer cents plus currency. Never floats.
+model Payment {
+  id          String        @id @default(uuid())
+  customerId  String
+  provider    Provider
+  externalId  String
+  kind        PaymentKind
+  amountCents Int
+  currency    String
+  status      PaymentStatus
+  causeCode   String? // refund reason
+  at          DateTime      @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@unique([provider, externalId])
+}
+
+enum Channel {
+  EMAIL
+  CHAT
+  WHATSAPP
+  INSTAGRAM
+  FACEBOOK
+}
+
+model Ticket {
+  id              String    @id @default(uuid())
+  customerId      String?
+  provider        Provider
+  externalId      String
+  channel         Channel
+  openedAt        DateTime
+  firstResponseAt DateTime?
+  resolvedAt      DateTime?
+  reopenedCount   Int       @default(0)
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@unique([provider, externalId])
+}
+
+// ───────────────────────── ROOT CAUSE ─────────────────────────
+
+enum Sector {
+  COMMERCIAL
+  LOGISTICS
+  SUPPORT
+  FINANCE
+  REGISTRATION
+  EXTERNAL // third party (customs, carrier): no internal action
+}
+
+// Cause catalog: each cause points to the sector where the problem ORIGINATES.
+model Cause {
+  code         String  @id // OVERSELL, ADDRESS_INVALID, BATCH_LATE, CUSTOMS...
+  originSector Sector
+  description  String
+
+  incidents Incident[]
+  reships   Reship[]
+}
+
+enum IncidentKind {
+  OVERSELL
+  TICKET
+  REFUND
+  RESHIP
+  CANCELLATION
+}
+
+enum ClassifiedBy {
+  RULE
+  HUMAN
+}
+
+// Every operational cost is an incident with two tags:
+// where it surfaced, and where it originated (from its cause).
+model Incident {
+  id           String       @id @default(uuid())
+  marketId     String
+  kind         IncidentKind
+  refId        String
+  surfacedIn   Sector
+  causeCode    String
+  originSector Sector // copied from the cause; a human may correct it
+  costCents    Int          @default(0)
+  currency     String
+  classifiedBy ClassifiedBy @default(RULE)
+  at           DateTime     @default(now())
+
+  market Market @relation(fields: [marketId], references: [id])
+  cause  Cause  @relation(fields: [causeCode], references: [code])
+
+  @@index([marketId, at])
+  @@index([originSector, at])
+}
+
+// ───────────────────────── INBOUND INTEGRATIONS ─────────────────────────
+
+// Webhooks get delivered more than once. UNIQUE (provider, externalId)
+// guarantees the same event is never processed twice.
+model InboundEvent {
+  id          String    @id @default(uuid())
+  provider    Provider
+  externalId  String
+  type        String
+  payload     Json
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  error       String?
+
+  @@unique([provider, externalId])
+}
