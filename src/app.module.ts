@@ -10,6 +10,7 @@ import { HealthController } from './health/health.controller.ts';
 import { RootController } from './health/root.controller.ts';
 import { IncidentsService } from './incidents/incidents.service.ts';
 import { InboundEventsService } from './integrations/inbound-events.service.ts';
+import { AirysWebhookController } from './integrations/airys/airys-webhook.controller.ts';
 import { ReamazeWebhookController } from './integrations/reamaze/reamaze-webhook.controller.ts';
 import { StripeWebhookController } from './integrations/stripe/stripe-webhook.controller.ts';
 import { InventoryService } from './inventory/inventory.service.ts';
@@ -27,7 +28,7 @@ import { SupportService } from './support/support.service.ts';
     }),
     BullModule.registerQueue({ name: FULFILLMENT_QUEUE }),
   ],
-  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AdminController],
+  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AirysWebhookController, AdminController],
   providers: [
     InventoryService,
     IncidentsService,

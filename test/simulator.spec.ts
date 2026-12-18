@@ -99,7 +99,7 @@ describe('simulated operation: 75 days, seed 7', () => {
 
   it('customers write in through both helpdesks, with failures behind some contacts and none behind others', async () => {
     const byProvider = await prisma.ticket.groupBy({ by: ['provider'], _count: true, orderBy: { provider: 'asc' } });
-    expect(byProvider.map((p) => p.provider).sort()).toEqual(['AIRYA', 'REAMAZE']);
+    expect(byProvider.map((p) => p.provider).sort()).toEqual(['AIRYS', 'REAMAZE']);
     const withCause = await prisma.ticket.count({ where: { causeCode: { not: null } } });
     const inquiries = await prisma.ticket.count({ where: { causeCode: null } });
     expect(withCause).toBeGreaterThan(0);

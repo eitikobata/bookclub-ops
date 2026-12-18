@@ -203,7 +203,7 @@ describe('metrics over a simulated operation', () => {
 
     for (const market of ['US', 'BR'] as const) {
       const s = m.support.byMarket[market];
-      expect(s.opened).toBe(tickets.filter((t) => t.provider === (market === 'US' ? 'REAMAZE' : 'AIRYA')).length);
+      expect(s.opened).toBe(tickets.filter((t) => t.provider === (market === 'US' ? 'REAMAZE' : 'AIRYS')).length);
       expect(s.medianFirstResponseHours).toBeGreaterThan(0);
       expect(s.medianResolutionHours).toBeGreaterThan(s.medianFirstResponseHours!);
     }

@@ -64,7 +64,7 @@ enum Provider {
   STRIPE
   GURU
   REAMAZE
-  AIRYA
+  AIRYS
 }
 
 // One customer, many external references. Changing an email is a single update,

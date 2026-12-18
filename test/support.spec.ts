@@ -4,6 +4,7 @@ import { BillingService } from '../src/billing/billing.service.ts';
 import { PostalAddress } from '../src/customers/address.ts';
 import { seedDemo } from '../src/demo/seed-data.ts';
 import { FulfillmentService } from '../src/fulfillment/fulfillment.service.ts';
+import { signStandardWebhook, verifyStandardWebhook } from '../src/integrations/standard-webhooks.ts';
 import { reamazeSignature } from '../src/integrations/reamaze/reamaze-webhook.controller.ts';
 import { ReamazeConversation } from '../src/integrations/reamaze/reamaze.mapper.ts';
 import { PrismaService } from '../src/prisma/prisma.service.ts';
@@ -13,6 +14,7 @@ import { createTestApp } from './app.ts';
 import { resetDb } from './helpers.ts';
 
 const REAMAZE_SECRET = 'reamaze_test_secret';
+const AIRYS_SECRET = 'whsec_' + Buffer.from('airys-test-key-0123456789').toString('base64');
 
 let app: INestApplication;
 let prisma: PrismaService;
@@ -23,6 +25,7 @@ let support: SupportService;
 
 beforeAll(async () => {
   process.env.REAMAZE_WEBHOOK_SECRET = REAMAZE_SECRET;
+  process.env.AIRYS_WEBHOOK_SECRET = AIRYS_SECRET;
   ({ app, prisma, baseUrl } = await createTestApp());
   billing = app.get(BillingService);
   fulfillment = app.get(FulfillmentService);
@@ -298,6 +301,116 @@ describe('Re:amaze webhook', () => {
       expect((await post(conversation())).status).toBe(503);
     } finally {
       process.env.REAMAZE_WEBHOOK_SECRET = REAMAZE_SECRET;
+    }
+  });
+});
+
+describe('Standard Webhooks signatures', () => {
+  const body = Buffer.from('{"a":1}');
+  const now = 1_800_000_000_000;
+  const ts = now / 1000;
+
+  it('accepts the signature among several (secret rotation) and rejects a tampered body', () => {
+    const good = signStandardWebhook(AIRYS_SECRET, 'msg_1', ts, body);
+    const headers = { id: 'msg_1', timestamp: String(ts), signature: `v1,b2xkLXNpZ25hdHVyZQ== ${good}` };
+    expect(() => verifyStandardWebhook(AIRYS_SECRET, headers, body, now)).not.toThrow();
+    expect(() => verifyStandardWebhook(AIRYS_SECRET, headers, Buffer.from('{"a":2}'), now)).toThrow('invalid signature');
+  });
+
+  it('the id and timestamp are part of what is signed', () => {
+    const sig = signStandardWebhook(AIRYS_SECRET, 'msg_1', ts, body);
+    expect(() => verifyStandardWebhook(AIRYS_SECRET, { id: 'msg_2', timestamp: String(ts), signature: sig }, body, now)).toThrow('invalid signature');
+    expect(() => verifyStandardWebhook(AIRYS_SECRET, { id: 'msg_1', timestamp: String(ts + 1), signature: sig }, body, now)).toThrow('invalid signature');
+  });
+
+  it('rejects a request older or newer than five minutes (replay)', () => {
+    for (const skew of [-301, 301]) {
+      const old = ts + skew;
+      const signature = signStandardWebhook(AIRYS_SECRET, 'msg_1', old, body);
+      expect(() => verifyStandardWebhook(AIRYS_SECRET, { id: 'msg_1', timestamp: String(old), signature }, body, now)).toThrow('tolerance');
+    }
+  });
+});
+
+describe('Airys webhook', () => {
+  const conversation = (o: Record<string, unknown> = {}) => ({
+    type: 'conversation.updated',
+    conversation: {
+      id: 'c_100',
+      status: 'open',
+      channel: 'whatsapp',
+      subject: null,
+      tags: [] as string[],
+      created_at: '2027-01-28T12:00:00.000Z',
+      updated_at: '2027-01-28T12:00:00.000Z',
+      first_response_at: null,
+      resolved_at: null,
+      contact: { id: 'k_9', email: null, name: 'Leitor', phone: '+5531999990000' },
+      ...o,
+    },
+  });
+  let n = 0;
+  const post = (body: unknown, o: { id?: string; secret?: string; at?: number } = {}) => {
+    const raw = JSON.stringify(body);
+    const id = o.id ?? `msg_${++n}`;
+    const ts = Math.floor((o.at ?? Date.now()) / 1000);
+    return fetch(`${baseUrl}/webhooks/airys`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'webhook-id': id,
+        'webhook-timestamp': String(ts),
+        'webhook-signature': signStandardWebhook(o.secret ?? AIRYS_SECRET, id, ts, raw),
+      },
+      body: raw,
+    });
+  };
+
+  it('rejects a wrong secret and a replayed old request', async () => {
+    expect((await post(conversation(), { secret: 'whsec_' + Buffer.from('other').toString('base64') })).status).toBe(401);
+    expect((await post(conversation(), { at: Date.now() - 10 * 60_000 })).status).toBe(401);
+    expect(await prisma.inboundEvent.count()).toBe(0);
+  });
+
+  it('rejects a payload that breaks the contract with 400', async () => {
+    expect((await post(conversation({ status: 'archived' }))).status).toBe(400);
+    expect((await post({ type: 'conversation.updated', conversation: { id: 'x' } })).status).toBe(400);
+  });
+
+  it('records a Brazilian ticket, classifies it from the tags and dedupes by delivery id', async () => {
+    const tagged = conversation({ status: 'resolved', tags: ['damaged'], updated_at: '2027-01-29T10:00:00.000Z', first_response_at: '2027-01-28T13:00:00.000Z', resolved_at: '2027-01-29T10:00:00.000Z' });
+    expect(await (await post(tagged, { id: 'msg_fixed' })).json()).toEqual({ received: true, status: 'PROCESSED' });
+    expect(await (await post(tagged, { id: 'msg_fixed' })).json()).toEqual({ received: true, status: 'DUPLICATE' });
+
+    const ticket = await prisma.ticket.findFirstOrThrow({ where: { provider: 'AIRYS', externalId: 'c_100' }, include: { market: true } });
+    expect(ticket).toMatchObject({
+      channel: 'WHATSAPP',
+      reason: 'DAMAGED',
+      status: 'RESOLVED',
+      causeCode: 'CARRIER_DAMAGED',
+      customerId: null, // a WhatsApp contact with only a phone is not matched to a customer
+      firstResponseAt: at('2027-01-28T13:00:00Z'),
+      resolvedAt: at('2027-01-29T10:00:00Z'),
+    });
+    expect(ticket.market.code).toBe('BR');
+    expect(await ticketIncident(ticket.id)).toMatchObject({ currency: 'BRL', costCents: 1200, surfacedIn: 'SUPPORT' });
+  });
+
+  it('links the contact to the Brazilian customer with the same e-mail and remembers the Airys id', async () => {
+    const br = await prisma.market.findUniqueOrThrow({ where: { code: 'BR' } });
+    const c = await prisma.customer.create({ data: { marketId: br.id, email: 'leitora@example.com', name: 'Leitora' } });
+    await post(conversation({ id: 'c_200', contact: { id: 'k_42', email: 'Leitora@Example.com', name: 'Leitora', phone: null } }));
+
+    expect(await prisma.ticket.findFirstOrThrow({ where: { externalId: 'c_200' } })).toMatchObject({ customerId: c.id });
+    expect(await prisma.customerRef.findFirst({ where: { provider: 'AIRYS', externalId: 'k_42' } })).toMatchObject({ customerId: c.id });
+  });
+
+  it('answers 503 when the secret is not configured', async () => {
+    delete process.env.AIRYS_WEBHOOK_SECRET;
+    try {
+      expect((await post(conversation())).status).toBe(503);
+    } finally {
+      process.env.AIRYS_WEBHOOK_SECRET = AIRYS_SECRET;
     }
   });
 });

@@ -15,7 +15,7 @@ export type IngestResult =
   | { status: 'FAILED'; eventId: string; error: string };
 
 /**
- * Single entry point for every webhook (Stripe, Guru, Re:amaze, Airya).
+ * Single entry point for every webhook (Stripe, Guru, Re:amaze, Airys).
  * Idempotent: the UNIQUE (provider, externalId) constraint lets exactly one delivery
  * claim an event. A failed event keeps its error and is retried on the next delivery.
  */

@@ -1,4 +1,5 @@
-import { Channel, ContactReason, TicketStatus } from '../../generated/prisma/client.ts';
+import { Channel, TicketStatus } from '../../generated/prisma/client.ts';
+import { causeFromTags, reasonFromTags } from '../../support/helpdesk-tags.ts';
 import type { TicketFacts } from '../../support/support.types.ts';
 
 /** The fields of a Re:amaze conversation this adapter reads. Everything else is ignored. */
@@ -27,33 +28,6 @@ const STATUS: Record<number, TicketStatus | 'SPAM'> = {
   6: 'RESOLVED',
 };
 
-/**
- * Agent tags that name the contact reason, in priority order: when a conversation carries
- * several, the one that points to a failure wins over a plain question.
- */
-export const REASON_TAGS: [ContactReason, string[]][] = [
-  ['DAMAGED', ['damaged', 'damage']],
-  ['WRONG_ITEM', ['wrong-item', 'wrong-book']],
-  ['WHERE_IS_MY_ORDER', ['wismo', 'where-is-my-order', 'tracking', 'delivery']],
-  ['BILLING', ['billing', 'payment', 'charge', 'refund']],
-  ['CANCEL_REQUEST', ['cancel', 'cancellation']],
-  ['ADDRESS_CHANGE', ['address', 'address-change']],
-  ['PRODUCT_QUESTION', ['product', 'book-question', 'catalog']],
-];
-
-/** An agent sets the root cause by hand with a tag like "cause:wrong_item" (or "cause:none"). */
-const CAUSE_TAG = /^cause:\s*([a-z_]+)$/i;
-
-const norm = (t: string) => t.trim().toLowerCase().replace(/[\s_]+/g, '-');
-
-export function reasonFromTags(tags: string[]): ContactReason {
-  const set = new Set(tags.map(norm));
-  for (const [reason, names] of REASON_TAGS) {
-    if (names.some((n) => set.has(n))) return reason;
-  }
-  return 'OTHER';
-}
-
 function channelFrom(category: ReamazeConversation['category']): Channel {
   const label = `${category?.slug ?? ''} ${category?.name ?? ''}`.toLowerCase();
   if (label.includes('whatsapp')) return 'WHATSAPP';
@@ -77,24 +51,23 @@ export function conversationToFacts(c: ReamazeConversation): TicketFacts | null 
   if (status === 'SPAM') return null;
 
   const tags = c.tag_list ?? [];
-  const causeTag = tags.map((t) => CAUSE_TAG.exec(t.trim())).find(Boolean);
   const authorId = c.author?.id;
 
   return {
     provider: 'REAMAZE',
     externalId: c.slug,
-    marketCode: 'US', // Re:amaze serves the US brand; Airya serves Brazil
+    marketCode: 'US', // Re:amaze serves the US brand; Airys serves Brazil
     customer: {
       externalId: authorId === undefined || authorId === null ? null : String(authorId),
       email: c.author?.email ?? null,
       name: c.author?.name ?? null,
     },
     channel: channelFrom(c.category),
-    reason: reasonFromTags(tags.filter((t) => !CAUSE_TAG.test(t.trim()))),
+    reason: reasonFromTags(tags),
     status,
     subject: c.subject ?? null,
     openedAt: new Date(c.created_at),
-    causeOverride: causeTag ? causeTag[1] : undefined,
+    causeOverride: causeFromTags(tags),
     sourceUpdatedAt: new Date(c.updated_at ?? c.created_at),
   };
 }

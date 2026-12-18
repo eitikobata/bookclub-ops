@@ -1,7 +1,7 @@
 import { Channel, ContactReason, MarketCode, Provider, TicketStatus } from '../generated/prisma/client.ts';
 
 /**
- * A helpdesk conversation as the adapters see it, independent of the helpdesk (Re:amaze, Airya).
+ * A helpdesk conversation as the adapters see it, independent of the helpdesk (Re:amaze, Airys).
  * Each delivery is a full snapshot: the service applies it only if it is newer than the last one.
  */
 export interface TicketFacts {

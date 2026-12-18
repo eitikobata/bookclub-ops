@@ -32,7 +32,7 @@ const SIM_PREFIX = 'sim_';
 /** Billing provider of each market in the demo company. */
 const PROVIDER: Record<MarketCode, Provider> = { US: 'STRIPE', BR: 'GURU' };
 /** Helpdesk of each market. */
-const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYA' };
+const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYS' };
 const CHANNELS: Record<MarketCode, [Channel, number][]> = {
   US: [['EMAIL', 0.6], ['CHAT', 0.4]],
   BR: [['WHATSAPP', 0.6], ['EMAIL', 0.25], ['INSTAGRAM', 0.15]],
