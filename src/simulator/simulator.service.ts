@@ -10,13 +10,8 @@ import { SupportService } from '../support/support.service.ts';
 import { poisson, streamFor } from './random.ts';
 import { clock } from '../common/clock.ts';
 
-const DAY = 24 * 3600 * 1000;
-const addDays = (d: Date, n: number) => new Date(d.getTime() + n * DAY);
-const addMonths = (d: Date, n: number) => {
-  const r = new Date(d);
-  r.setUTCMonth(r.getUTCMonth() + n);
-  return r;
-};
+import { addDays, addMonths, DAY } from '../common/dates.ts';
+import { CalendarService } from '../fulfillment/calendar.service.ts';
 
 /**
  * SIMULATOR_ENABLED=false turns the simulator off for a deployment that receives real
@@ -105,6 +100,7 @@ export class SimulatorService {
     private readonly fulfillment: FulfillmentService,
     private readonly inventory: InventoryService,
     private readonly support: SupportService,
+    private readonly calendar: CalendarService,
   ) {}
 
   async state() {
@@ -163,39 +159,19 @@ export class SimulatorService {
 
   // ───────────── Catalog calendar ─────────────
 
-  /** Keeps two months of cycles ahead, announces titles 20 days before start and opens them. */
+  /**
+   * The shared calendar, with the demo company's curation: each club's titles in SKU order,
+   * one per cycle, announced when the cycle opens.
+   */
   private async planCycles(today: Date) {
-    const clubs = await this.prisma.club.findMany({ orderBy: { slug: 'asc' } });
-    const markets = await this.prisma.market.findMany({ orderBy: { code: 'asc' } });
-    for (const club of clubs) {
-      const titles = await this.prisma.title.findMany({ where: { sku: { startsWith: `${club.slug.toUpperCase()}-` } }, orderBy: { sku: 'asc' } });
-      for (const market of markets) {
-        let last = await this.prisma.cycle.findFirst({ where: { clubId: club.id, marketId: market.id }, orderBy: { number: 'desc' } });
-        while (last && last.startsAt.getTime() - today.getTime() < 60 * DAY) {
-          const startsAt = addMonths(last.startsAt, 1);
-          last = await this.prisma.cycle.create({
-            data: {
-              clubId: club.id,
-              marketId: market.id,
-              number: last.number + 1,
-              startsAt,
-              endsAt: new Date(addMonths(startsAt, 1).getTime() - 1000),
-            },
-          });
-        }
+    const titlesByClub = new Map<string, { id: string }[]>();
+    await this.calendar.run(today, async (cycle, club) => {
+      if (!titlesByClub.has(club.id)) {
+        titlesByClub.set(club.id, await this.prisma.title.findMany({ where: { sku: { startsWith: `${club.slug.toUpperCase()}-` } }, orderBy: { sku: 'asc' }, select: { id: true } }));
       }
-
-      const upcoming = await this.prisma.cycle.findMany({
-        where: { clubId: club.id, startsAt: { lte: addDays(today, 20) }, endsAt: { gte: today } },
-        orderBy: [{ market: { code: 'asc' } }, { number: 'asc' }],
-      });
-      for (const cycle of upcoming) {
-        if (!cycle.titleId && titles.length) {
-          await this.fulfillment.assignTitle(cycle.id, titles[cycle.number % titles.length].id);
-        }
-        await this.fulfillment.grantCycle(cycle.id);
-      }
-    }
+      const titles = titlesByClub.get(club.id)!;
+      return titles.length ? titles[cycle.number % titles.length].id : undefined;
+    });
   }
 
   // ───────────── Billing ─────────────

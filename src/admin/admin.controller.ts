@@ -106,6 +106,18 @@ export class AdminController {
     return this.fulfillment.receiveStock(titleId, qty);
   }
 
+  /** Runs the catalog calendar now (live: also runs daily). */
+  @Post('calendar/run')
+  runCalendar() {
+    if (simulatorEnabled()) throw new ForbiddenException('the demo calendar is driven by the simulator');
+    return this.queue.add({ name: 'calendar', data: {} });
+  }
+
+  @Get('schedulers')
+  schedulers() {
+    return this.queue.schedulers();
+  }
+
   @Get('simulator')
   async simulatorState() {
     return { enabled: simulatorEnabled(), ...((await this.simulator.state()) ?? { started: false }) };

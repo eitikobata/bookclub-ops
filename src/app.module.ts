@@ -5,6 +5,7 @@ import { AdminGuard } from './admin/admin.guard.ts';
 import { BillingService } from './billing/billing.service.ts';
 import { EntitlementsService } from './entitlements/entitlements.service.ts';
 import { FULFILLMENT_QUEUE, FulfillmentProcessor, FulfillmentQueue } from './fulfillment/fulfillment.queue.ts';
+import { CalendarService } from './fulfillment/calendar.service.ts';
 import { FulfillmentService } from './fulfillment/fulfillment.service.ts';
 import { HealthController } from './health/health.controller.ts';
 import { RootController } from './health/root.controller.ts';
@@ -37,6 +38,7 @@ import { SupportService } from './support/support.service.ts';
     BillingService,
     SupportService,
     FulfillmentService,
+    CalendarService,
     FulfillmentQueue,
     FulfillmentProcessor,
     SimulatorService,
