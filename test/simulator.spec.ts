@@ -148,4 +148,19 @@ describe('admin endpoints', () => {
     const res = await admin('/simulator/run', { method: 'POST', body: JSON.stringify({ days: 1000 }) });
     expect(res.status).toBe(400);
   });
+
+  it('refuses to simulate in an environment with the simulator disabled (live data)', async () => {
+    await resetDb(prisma);
+    await seedDemo(prisma);
+    process.env.SIMULATOR_ENABLED = 'false';
+    try {
+      const res = await admin('/simulator/run', { method: 'POST', body: JSON.stringify({ days: 1 }) });
+      expect(res.status).toBe(403);
+      await expect(sim.run(1)).rejects.toThrow('disabled');
+      expect(await (await admin('/simulator')).json()).toMatchObject({ enabled: false, started: false });
+      expect(await prisma.customer.count()).toBe(0);
+    } finally {
+      delete process.env.SIMULATOR_ENABLED;
+    }
+  });
 });

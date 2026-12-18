@@ -24,6 +24,10 @@ Subscription businesses often run on disconnected tools: one for billing, one fo
 - **Idempotent integrations.** Every webhook goes through one entry point guarded by a unique constraint.
 - **Root-cause incidents.** Every operational cost (oversell, refund, reship, ticket, cancellation) is tagged with where it *surfaced* and where it *originated*. Reports show which sector generates cost, not which one receives complaints.
 
+## Environments
+
+The same image runs as two deployments with separate databases. **Demo** runs the simulator, which writes a fictional company's history on its own calendar. **Live** turns the simulator off (`SIMULATOR_ENABLED=false`), runs on the real calendar and receives real Stripe test-mode events. Keeping them apart stops simulated days from batching or shipping cycles that real customers are owed. When both share one Redis, `QUEUE_PREFIX` keeps their job queues apart.
+
 ## Stack
 
 NestJS 11 · Prisma 7 · PostgreSQL 16 · BullMQ + Redis · Stripe · Vitest (integration tests against real Postgres and Redis)

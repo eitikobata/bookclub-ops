@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { BillingService } from '../billing/billing.service.ts';
 import { InvoiceFacts } from '../billing/billing.types.ts';
 import { PostalAddress, recordAddress } from '../customers/address.ts';
@@ -16,6 +16,14 @@ const addMonths = (d: Date, n: number) => {
   r.setUTCMonth(r.getUTCMonth() + n);
   return r;
 };
+
+/**
+ * SIMULATOR_ENABLED=false turns the simulator off for a deployment that receives real
+ * provider events (the live environment): simulated days must never write into real data.
+ */
+export function simulatorEnabled() {
+  return process.env.SIMULATOR_ENABLED !== 'false';
+}
 
 export const SIM_START = new Date('2026-12-20T00:00:00Z');
 const SIM_PREFIX = 'sim_';
@@ -84,6 +92,7 @@ export class SimulatorService {
   }
 
   async run(days: number): Promise<DayReport[]> {
+    if (!simulatorEnabled()) throw new ForbiddenException('the simulator is disabled in this environment');
     const state = await this.init();
     const reports: DayReport[] = [];
     for (let i = 0; i < days; i++) {

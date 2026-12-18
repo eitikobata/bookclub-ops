@@ -1,10 +1,10 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query, UseGuards, ForbiddenException } from '@nestjs/common';
 import { ShipmentStatus } from '../generated/prisma/client.ts';
 import { FulfillmentQueue } from '../fulfillment/fulfillment.queue.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
 import { MetricsService } from '../metrics/metrics.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
-import { SimulatorService } from '../simulator/simulator.service.ts';
+import { SimulatorService, simulatorEnabled } from '../simulator/simulator.service.ts';
 import { AdminGuard } from './admin.guard.ts';
 import { clock } from '../common/clock.ts';
 
@@ -108,12 +108,13 @@ export class AdminController {
 
   @Get('simulator')
   async simulatorState() {
-    return (await this.simulator.state()) ?? { started: false };
+    return { enabled: simulatorEnabled(), ...((await this.simulator.state()) ?? { started: false }) };
   }
 
   /** Advances the demo company N simulated days (in the background). */
   @Post('simulator/run')
   runSimulator(@Body() body: { days?: number }) {
+    if (!simulatorEnabled()) throw new ForbiddenException('the simulator is disabled in this environment');
     const days = Number(body?.days ?? 1);
     if (!Number.isInteger(days) || days < 1 || days > 365) throw new BadRequestException('days must be 1 to 365');
     return this.queue.add({ name: 'simulate', data: { days } });

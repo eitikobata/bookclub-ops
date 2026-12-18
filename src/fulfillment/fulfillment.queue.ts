@@ -1,7 +1,7 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
-import { SimulatorService } from '../simulator/simulator.service.ts';
+import { SimulatorService, simulatorEnabled } from '../simulator/simulator.service.ts';
 import { FulfillmentService } from './fulfillment.service.ts';
 
 export const FULFILLMENT_QUEUE = 'fulfillment';
@@ -23,10 +23,10 @@ export class FulfillmentQueue implements OnModuleInit {
 
   /**
    * SIMULATOR_EVERY_MINUTES=N advances the demo company one simulated day every N minutes.
-   * Unset (the default) removes the schedule.
+   * Unset (the default), or SIMULATOR_ENABLED=false, removes the schedule.
    */
   async onModuleInit() {
-    const minutes = Number(process.env.SIMULATOR_EVERY_MINUTES);
+    const minutes = simulatorEnabled() ? Number(process.env.SIMULATOR_EVERY_MINUTES) : 0;
     try {
       if (minutes > 0) {
         await this.queue.upsertJobScheduler(SIMULATOR_SCHEDULER, { every: minutes * 60_000 }, { name: 'simulate', data: { days: 1 } });
