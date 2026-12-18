@@ -3,9 +3,10 @@ import { BillingService } from '../billing/billing.service.ts';
 import { InvoiceFacts } from '../billing/billing.types.ts';
 import { PostalAddress, recordAddress } from '../customers/address.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
-import { MarketCode, Provider } from '../generated/prisma/client.ts';
+import { Channel, ContactReason, MarketCode, Provider } from '../generated/prisma/client.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { SupportService } from '../support/support.service.ts';
 import { poisson, streamFor } from './random.ts';
 import { clock } from '../common/clock.ts';
 
@@ -30,6 +31,21 @@ const SIM_PREFIX = 'sim_';
 
 /** Billing provider of each market in the demo company. */
 const PROVIDER: Record<MarketCode, Provider> = { US: 'STRIPE', BR: 'GURU' };
+/** Helpdesk of each market. */
+const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYA' };
+const CHANNELS: Record<MarketCode, [Channel, number][]> = {
+  US: [['EMAIL', 0.6], ['CHAT', 0.4]],
+  BR: [['WHATSAPP', 0.6], ['EMAIL', 0.25], ['INSTAGRAM', 0.15]],
+};
+/** What customers write about when nothing in particular went wrong. */
+const INQUIRY_REASONS: [ContactReason, number][] = [
+  ['PRODUCT_QUESTION', 0.3],
+  ['WHERE_IS_MY_ORDER', 0.25],
+  ['ADDRESS_CHANGE', 0.15],
+  ['CANCEL_REQUEST', 0.15],
+  ['BILLING', 0.1],
+  ['OTHER', 0.05],
+];
 
 /** Behavior knobs of the simulated business (per day unless noted). */
 export const RATES = {
@@ -45,6 +61,16 @@ export const RATES = {
   returned: 0.02, // per package (bad address)
   restockChance: 0.3, // per low-stock title per day
   addressFixed: 0.25, // per blocked customer per day, after support reaches out
+  // Contacts: chance that a customer hit by a problem today writes in about it.
+  contactAfterLoss: 0.7, // lost or returned package
+  contactAfterLateBatch: 0.25, // per package of a batch that left after its cycle
+  contactAfterOversell: 0.4,
+  contactAfterBlocked: 0.3, // copy held back for a bad address
+  contactAfterFailedCharge: 0.35,
+  damagedOnDelivery: 0.012,
+  wrongItemOnDelivery: 0.006,
+  inquiriesPerActiveCustomer: 0.004, // per day, contacts with no problem behind them
+  reopen: 0.08,
 };
 
 export interface DayReport {
@@ -60,6 +86,7 @@ export interface DayReport {
   reships: number;
   restocks: number;
   addressFixes: number;
+  tickets: number;
 }
 
 /**
@@ -77,6 +104,7 @@ export class SimulatorService {
     private readonly billing: BillingService,
     private readonly fulfillment: FulfillmentService,
     private readonly inventory: InventoryService,
+    private readonly support: SupportService,
   ) {}
 
   async state() {
@@ -119,6 +147,7 @@ export class SimulatorService {
       reships: 0,
       restocks: 0,
       addressFixes: 0,
+      tickets: 0,
     };
     await this.planCycles(today);
     await this.signups(seed, day, today, r);
@@ -126,6 +155,7 @@ export class SimulatorService {
     await this.renewals(seed, today, r);
     await this.fulfill(seed, today, r);
     await this.carriers(seed, today, r);
+    await this.contacts(seed, today, r);
     await this.restock(seed, day, today, r);
     this.logger.log(`day ${day} ${r.date}: ${JSON.stringify(r)}`);
     return r;
@@ -350,6 +380,110 @@ export class SimulatorService {
     }
   }
 
+  // ───────────── Support ─────────────
+
+  /**
+   * Customers write in about what went wrong today (and some just have questions). Tickets go
+   * through the same support service as real helpdesk webhooks, which classifies their cause.
+   */
+  private async contacts(seed: number, today: Date, r: DayReport) {
+    const end = addDays(today, 1);
+    const todayRange = { gte: today, lt: end };
+    const wants = new Map<string, { customerId: string; email: string; market: MarketCode; reason: ContactReason }>();
+    const consider = (key: string, chance: number, c: { id: string; email: string; market: { code: MarketCode } }, reason: ContactReason) => {
+      const id = `${c.email}:${reason}`;
+      if (wants.has(id)) return;
+      if (streamFor(seed, `contact:${key}:${today.toISOString()}`)() < chance) {
+        wants.set(id, { customerId: c.id, email: c.email, market: c.market.code, reason });
+      }
+    };
+    const customerOf = { customer: { include: { market: true } } } as const;
+
+    const losses = await this.prisma.shipmentEvent.findMany({
+      where: { at: todayRange, status: { in: ['LOST', 'RETURNED'] } },
+      include: { shipment: { include: customerOf } },
+    });
+    for (const e of losses) consider(`loss:${e.shipment.customer.email}`, RATES.contactAfterLoss, e.shipment.customer, 'WHERE_IS_MY_ORDER');
+
+    const delivered = await this.prisma.shipmentEvent.findMany({
+      where: { at: todayRange, status: 'DELIVERED' },
+      include: { shipment: { include: customerOf } },
+    });
+    for (const e of delivered) {
+      consider(`damaged:${e.shipment.customer.email}`, RATES.damagedOnDelivery, e.shipment.customer, 'DAMAGED');
+      consider(`wrong:${e.shipment.customer.email}`, RATES.wrongItemOnDelivery, e.shipment.customer, 'WRONG_ITEM');
+    }
+
+    const lateBatches = await this.prisma.incident.findMany({ where: { kind: 'LATE_DISPATCH', at: todayRange } });
+    for (const inc of lateBatches) {
+      const shipments = await this.prisma.shipment.findMany({ where: { batchId: inc.refId }, include: customerOf });
+      for (const s of shipments) consider(`late:${s.customer.email}`, RATES.contactAfterLateBatch, s.customer, 'WHERE_IS_MY_ORDER');
+    }
+
+    for (const [kind, chance] of [['OVERSELL', RATES.contactAfterOversell], ['FULFILLMENT_BLOCKED', RATES.contactAfterBlocked]] as const) {
+      const incidents = await this.prisma.incident.findMany({ where: { kind, at: todayRange } });
+      for (const inc of incidents) {
+        const ent = await this.prisma.entitlement.findUnique({ where: { id: inc.refId }, include: customerOf });
+        if (ent) consider(`${kind}:${ent.customer.email}`, chance, ent.customer, 'WHERE_IS_MY_ORDER');
+      }
+    }
+
+    const failedCharges = await this.prisma.incident.findMany({ where: { kind: 'PAYMENT_FAILURE', at: todayRange } });
+    for (const inc of failedCharges) {
+      const payment = await this.prisma.payment.findUnique({ where: { id: inc.refId }, include: customerOf });
+      if (payment) consider(`charge:${payment.customer.email}`, RATES.contactAfterFailedCharge, payment.customer, 'BILLING');
+    }
+
+    for (const market of ['BR', 'US'] as const) {
+      const active = await this.prisma.customer.findMany({
+        where: { market: { code: market }, subscriptions: { some: { status: 'ACTIVE' } } },
+        include: { market: true },
+        orderBy: { email: 'asc' },
+      });
+      const rnd = streamFor(seed, `inquiries:${market}:${today.toISOString()}`);
+      const n = poisson(rnd, active.length * RATES.inquiriesPerActiveCustomer);
+      for (let i = 0; i < n && active.length; i++) {
+        const c = active[Math.floor(rnd() * active.length)];
+        const reason = pick(rnd, INQUIRY_REASONS);
+        const id = `${c.email}:${reason}`;
+        if (!wants.has(id)) wants.set(id, { customerId: c.id, email: c.email, market, reason });
+      }
+    }
+
+    // Sorted, so the run does not depend on query order.
+    for (const [id, w] of [...wants.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      await this.ticketLifecycle(seed, today, id, w);
+      r.tickets++;
+    }
+  }
+
+  /** Opened during the day, answered within hours, resolved within a day or two, sometimes reopened. */
+  private async ticketLifecycle(seed: number, today: Date, id: string, w: { email: string; market: MarketCode; reason: ContactReason }) {
+    const rnd = streamFor(seed, `ticket:${id}:${today.toISOString()}`);
+    const hours = (h: number) => h * 3600 * 1000;
+    const openedAt = new Date(today.getTime() + hours(8 + Math.floor(rnd() * 12)));
+    const respondedAt = new Date(openedAt.getTime() + hours(0.5 + rnd() * (w.market === 'US' ? 20 : 30)));
+    const resolvedAt = new Date(respondedAt.getTime() + hours(rnd() * 36));
+
+    const base = {
+      provider: HELPDESK[w.market],
+      externalId: `${SIM_PREFIX}tk_${today.toISOString().slice(0, 10)}_${id}`.toLowerCase(),
+      marketCode: w.market,
+      customer: { externalId: `${SIM_PREFIX}hd_${w.email}`, email: w.email, name: null },
+      channel: pick(rnd, CHANNELS[w.market]),
+      reason: w.reason,
+      openedAt,
+    };
+    await this.support.recordTicket({ ...base, status: 'OPEN', sourceUpdatedAt: openedAt });
+    await this.support.recordTicket({ ...base, status: 'RESOLVED', respondedAt, resolvedAt, sourceUpdatedAt: resolvedAt });
+    if (rnd() < RATES.reopen) {
+      const reopenedAt = new Date(resolvedAt.getTime() + hours(6 + rnd() * 24));
+      const closedAgain = new Date(reopenedAt.getTime() + hours(2 + rnd() * 22));
+      await this.support.recordTicket({ ...base, status: 'OPEN', sourceUpdatedAt: reopenedAt });
+      await this.support.recordTicket({ ...base, status: 'RESOLVED', resolvedAt: closedAgain, sourceUpdatedAt: closedAgain });
+    }
+  }
+
   /** Suppliers refill low titles, but not every day: oversells happen in between. */
   private async restock(seed: number, day: number, today: Date, r: DayReport) {
     const titles = await this.prisma.title.findMany({ select: { id: true, sku: true }, orderBy: { sku: 'asc' } });
@@ -393,3 +527,12 @@ export class SimulatorService {
 }
 
 const simPriceId = (planName: string, version: number) => `${SIM_PREFIX}price_${planName}-v${version}`;
+
+/** Weighted choice from [value, weight] pairs whose weights add up to 1. */
+function pick<T>(rnd: () => number, options: [T, number][]): T {
+  let roll = rnd();
+  for (const [value, weight] of options) {
+    if ((roll -= weight) < 0) return value;
+  }
+  return options[options.length - 1][0];
+}

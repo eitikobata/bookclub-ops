@@ -10,12 +10,14 @@ import { HealthController } from './health/health.controller.ts';
 import { RootController } from './health/root.controller.ts';
 import { IncidentsService } from './incidents/incidents.service.ts';
 import { InboundEventsService } from './integrations/inbound-events.service.ts';
+import { ReamazeWebhookController } from './integrations/reamaze/reamaze-webhook.controller.ts';
 import { StripeWebhookController } from './integrations/stripe/stripe-webhook.controller.ts';
 import { InventoryService } from './inventory/inventory.service.ts';
 import { PrismaModule } from './prisma/prisma.module.ts';
 import { redisConnection } from './queue/redis.ts';
 import { MetricsService } from './metrics/metrics.service.ts';
 import { SimulatorService } from './simulator/simulator.service.ts';
+import { SupportService } from './support/support.service.ts';
 
 @Module({
   imports: [
@@ -25,13 +27,14 @@ import { SimulatorService } from './simulator/simulator.service.ts';
     }),
     BullModule.registerQueue({ name: FULFILLMENT_QUEUE }),
   ],
-  controllers: [RootController, HealthController, StripeWebhookController, AdminController],
+  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AdminController],
   providers: [
     InventoryService,
     IncidentsService,
     EntitlementsService,
     InboundEventsService,
     BillingService,
+    SupportService,
     FulfillmentService,
     FulfillmentQueue,
     FulfillmentProcessor,

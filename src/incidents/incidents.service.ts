@@ -13,6 +13,7 @@ export const ESTIMATED_COST_CENTS: Partial<Record<IncidentKind, Record<string, n
   OVERSELL: { USD: 800, BRL: 2400 }, // contact + split shipment when stock arrives
   FULFILLMENT_BLOCKED: { USD: 300, BRL: 900 }, // contact to fix the address
   LATE_DISPATCH: { USD: 200, BRL: 600 }, // per package: "where is my book" contacts
+  TICKET: { USD: 500, BRL: 1200 }, // per handling round (opened, then once per reopen)
 };
 
 export interface RecordIncidentInput {
@@ -24,6 +25,7 @@ export interface RecordIncidentInput {
   costCents?: number; // exact cost; when absent the estimate for the kind is used
   units?: number; // multiplies the estimate (e.g. packages in a late batch)
   currency: string;
+  at?: Date; // when it happened; defaults to the business clock
 }
 
 @Injectable()
@@ -49,7 +51,7 @@ export class IncidentsService {
         costCents: input.costCents ?? (ESTIMATED_COST_CENTS[input.kind]?.[input.currency] ?? 0) * (input.units ?? 1),
         currency: input.currency,
         classifiedBy: 'RULE',
-        at: clock.now(),
+        at: input.at ?? clock.now(),
       },
     });
   }

@@ -49,7 +49,7 @@ describe('simulated operation: 75 days, seed 7', () => {
   it('produces every kind of operational problem the reports are about', async () => {
     const kinds = (await prisma.incident.groupBy({ by: ['kind'], _count: true })).map((k) => k.kind).sort();
     expect(kinds).toEqual(
-      ['CANCELLATION', 'FULFILLMENT_BLOCKED', 'LATE_DISPATCH', 'OVERSELL', 'PAYMENT_FAILURE', 'RESHIP'].sort(),
+      ['CANCELLATION', 'FULFILLMENT_BLOCKED', 'LATE_DISPATCH', 'OVERSELL', 'PAYMENT_FAILURE', 'RESHIP', 'TICKET'].sort(),
     );
   });
 
@@ -95,6 +95,38 @@ describe('simulated operation: 75 days, seed 7', () => {
       SELECT i.id FROM "Incident" i JOIN "Cause" c ON c.code = i."causeCode"
       WHERE i."classifiedBy" = 'RULE' AND i."originSector" <> c."originSector"`;
     expect(wrong).toEqual([]);
+  });
+
+  it('customers write in through both helpdesks, with failures behind some contacts and none behind others', async () => {
+    const byProvider = await prisma.ticket.groupBy({ by: ['provider'], _count: true, orderBy: { provider: 'asc' } });
+    expect(byProvider.map((p) => p.provider).sort()).toEqual(['AIRYA', 'REAMAZE']);
+    const withCause = await prisma.ticket.count({ where: { causeCode: { not: null } } });
+    const inquiries = await prisma.ticket.count({ where: { causeCode: null } });
+    expect(withCause).toBeGreaterThan(0);
+    expect(inquiries).toBeGreaterThan(0);
+  });
+
+  it('a ticket has an incident exactly when it has a cause, surfaced in support, costed per handling round', async () => {
+    const rows = await prisma.$queryRaw<{ id: string; problem: string }[]>`
+      SELECT t.id, CASE
+        WHEN t."causeCode" IS NULL AND COUNT(i.id) > 0 THEN 'incident without cause'
+        WHEN t."causeCode" IS NOT NULL AND COUNT(i.id) <> 1 THEN 'not one incident'
+        WHEN BOOL_OR(i."surfacedIn" <> 'SUPPORT' OR i."causeCode" <> t."causeCode") THEN 'wrong incident'
+        WHEN BOOL_OR(i."costCents" <> (CASE WHEN i.currency = 'USD' THEN 500 ELSE 1200 END) * (1 + t."reopenedCount")) THEN 'wrong cost'
+      END AS problem
+      FROM "Ticket" t LEFT JOIN "Incident" i ON i.kind = 'TICKET' AND i."refId" = t.id
+      GROUP BY t.id, t."causeCode", t."reopenedCount"`;
+    expect(rows.filter((r) => r.problem)).toEqual([]);
+  });
+
+  it('every ticket was answered before it was resolved', async () => {
+    const bad = await prisma.ticket.count({
+      where: { OR: [{ firstResponseAt: null }, { resolvedAt: null }, { status: { not: 'RESOLVED' } }] },
+    });
+    const order = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT COUNT(*) AS n FROM "Ticket" WHERE NOT ("openedAt" <= "firstResponseAt" AND "firstResponseAt" <= "resolvedAt")`;
+    expect(bad).toBe(0);
+    expect(Number(order[0].n)).toBe(0);
   });
 
   it('canceled subscriptions keep no future undelivered entitlement', async () => {

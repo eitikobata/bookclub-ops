@@ -186,6 +186,29 @@ describe('metrics over a simulated operation', () => {
     expect(folded).toEqual(raw);
   });
 
+  it('support volume reconciles with the ticket table and is split by the sector that caused it', async () => {
+    const m = await metrics.overview(JAN);
+    const tickets = await prisma.ticket.findMany({ where: { openedAt: { gte: JAN.from, lt: JAN.to } }, include: { cause: true } });
+    expect(m.support.opened).toBe(tickets.length);
+    expect(m.support.opened).toBeGreaterThan(0);
+    expect(m.support.causedBy.reduce((n, c) => n + c.count, 0)).toBe(tickets.length);
+    expect(m.support.byReason.reduce((n, r) => n + r.count, 0)).toBe(tickets.length);
+
+    const internal = tickets.filter((t) => t.cause && t.cause.originSector !== 'EXTERNAL').length;
+    expect(m.support.shareCausedByInternalFailures).toBeCloseTo(internal / tickets.length, 3);
+    expect(m.support.causedBy.find((c) => c.sector === 'NO_FAILURE')?.count).toBe(tickets.filter((t) => !t.causeCode).length);
+    // Support receives the tickets, but none of them is caused by support in this simulation.
+    expect(m.support.causedBy.find((c) => c.sector === 'SUPPORT')).toBeUndefined();
+    expect(m.incidents.bySurfaced.find((s) => s.sector === 'SUPPORT')?.count).toBe(tickets.filter((t) => t.causeCode).length);
+
+    for (const market of ['US', 'BR'] as const) {
+      const s = m.support.byMarket[market];
+      expect(s.opened).toBe(tickets.filter((t) => t.provider === (market === 'US' ? 'REAMAZE' : 'AIRYA')).length);
+      expect(s.medianFirstResponseHours).toBeGreaterThan(0);
+      expect(s.medianResolutionHours).toBeGreaterThan(s.medianFirstResponseHours!);
+    }
+  });
+
   it('serves the overview over HTTP and validates dates', async () => {
     const get = (q: string) => fetch(`${baseUrl}/admin/metrics${q}`, { headers: { 'x-admin-key': ADMIN_KEY } });
 

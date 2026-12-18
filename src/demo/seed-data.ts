@@ -11,6 +11,7 @@ export const CAUSES: { code: string; originSector: Sector; description: string }
   { code: 'WRONG_INFO', originSector: 'SUPPORT', description: 'Customer was given wrong information' },
   { code: 'CUSTOMS', originSector: 'EXTERNAL', description: 'Held at customs' },
   { code: 'CARRIER_LOST', originSector: 'EXTERNAL', description: 'Lost by the carrier' },
+  { code: 'CARRIER_DAMAGED', originSector: 'EXTERNAL', description: 'Damaged in transit by the carrier' },
   { code: 'CUSTOMER_CHOICE', originSector: 'EXTERNAL', description: 'Customer decision, no internal failure' },
 ];
 

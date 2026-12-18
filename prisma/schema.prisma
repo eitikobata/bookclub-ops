@@ -29,6 +29,7 @@ model Market {
   plans     Plan[]
   cycles    Cycle[]
   incidents Incident[]
+  tickets   Ticket[]
 }
 
 model Club {
@@ -394,20 +395,52 @@ enum Channel {
   FACEBOOK
 }
 
+enum ContactReason {
+  WHERE_IS_MY_ORDER
+  DAMAGED
+  WRONG_ITEM
+  BILLING
+  CANCEL_REQUEST
+  ADDRESS_CHANGE
+  PRODUCT_QUESTION
+  OTHER
+}
+
+enum TicketStatus {
+  OPEN // waiting on the support team
+  PENDING // answered or on hold, waiting on the customer
+  RESOLVED
+}
+
+/**
+ * A helpdesk conversation. The reason is what the customer asked about; the cause is why it
+ * happened, classified from what the system knows about the customer (or set by an agent).
+ * Tickets without an internal cause are plain inquiries and raise no incident.
+ */
 model Ticket {
-  id              String    @id @default(uuid())
+  id              String        @id @default(uuid())
+  marketId        String
   customerId      String?
   provider        Provider
   externalId      String
   channel         Channel
+  reason          ContactReason @default(OTHER)
+  status          TicketStatus  @default(OPEN)
+  subject         String?
+  causeCode       String?
+  classifiedBy    ClassifiedBy?
   openedAt        DateTime
   firstResponseAt DateTime?
   resolvedAt      DateTime?
-  reopenedCount   Int       @default(0)
+  reopenedCount   Int           @default(0)
+  sourceUpdatedAt DateTime // version of the last snapshot applied; older deliveries are ignored
 
+  market   Market    @relation(fields: [marketId], references: [id])
   customer Customer? @relation(fields: [customerId], references: [id])
+  cause    Cause?    @relation(fields: [causeCode], references: [code])
 
   @@unique([provider, externalId])
+  @@index([marketId, openedAt])
 }
 
 // ───────────────────────── ROOT CAUSE ─────────────────────────
@@ -429,6 +462,7 @@ model Cause {
 
   incidents Incident[]
   reships   Reship[]
+  tickets   Ticket[]
 }
 
 enum IncidentKind {

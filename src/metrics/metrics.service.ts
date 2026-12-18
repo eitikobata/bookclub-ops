@@ -45,9 +45,10 @@ export class MetricsService {
     const from = range?.from ?? new Date(to.getTime() - 30 * DAY);
     if (!(from < to)) throw new RangeError('from must be before to');
 
-    const [markets, fulfillment, stock, incidents] = await Promise.all([
+    const [markets, fulfillment, support, stock, incidents] = await Promise.all([
       this.markets(from, to),
       this.fulfillment(from, to),
+      this.support(from, to),
       this.stock(),
       this.incidentCosts(from, to),
     ]);
@@ -56,6 +57,7 @@ export class MetricsService {
       fx: { BRL_USD: fxToUsd('BRL'), note: 'demo rate, used only for cross-market totals' },
       markets,
       fulfillment,
+      support,
       stock,
       incidents: incidents.summary,
       focus: this.focus(incidents.summary.byOrigin, incidents.allCauses),
@@ -140,6 +142,69 @@ export class MetricsService {
       lateBatches: late,
       onTimeBatchRate: batches ? rate(batches - late, batches) : null,
       lossRate: rate(ev('LOST') + ev('RETURNED'), dispatched),
+    };
+  }
+
+  // ───────────── Support ─────────────
+
+  /**
+   * Tickets opened in the period. The point is the split by cause: support receives every
+   * contact, but most of the volume is created by failures elsewhere (or by no failure at all).
+   */
+  private async support(from: Date, to: Date) {
+    const perMarket = await this.prisma.$queryRaw<
+      { code: MarketCode; opened: bigint; reopened: bigint; first_response_h: number | null; resolution_h: number | null }[]
+    >`
+      SELECT m.code,
+        COUNT(*) AS opened,
+        COUNT(*) FILTER (WHERE t."reopenedCount" > 0) AS reopened,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM t."firstResponseAt" - t."openedAt") / 3600)
+          FILTER (WHERE t."firstResponseAt" IS NOT NULL) AS first_response_h,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM t."resolvedAt" - t."openedAt") / 3600)
+          FILTER (WHERE t."resolvedAt" IS NOT NULL) AS resolution_h
+      FROM "Ticket" t JOIN "Market" m ON m.id = t."marketId"
+      WHERE t."openedAt" >= ${from} AND t."openedAt" < ${to}
+      GROUP BY m.code ORDER BY m.code`;
+
+    const where = { openedAt: { gte: from, lt: to } };
+    const [byReason, byCause, causes] = await Promise.all([
+      this.prisma.ticket.groupBy({ by: ['reason'], where, _count: true }),
+      this.prisma.ticket.groupBy({ by: ['causeCode'], where, _count: true }),
+      this.prisma.cause.findMany(),
+    ]);
+    const sectorOf = new Map(causes.map((c) => [c.code, c.originSector]));
+    const opened = perMarket.reduce((n, m) => n + num(m.opened), 0);
+
+    const bySector = new Map<string, number>();
+    for (const row of byCause) {
+      const key = row.causeCode ? sectorOf.get(row.causeCode)! : 'NO_FAILURE';
+      bySector.set(key, (bySector.get(key) ?? 0) + row._count);
+    }
+    const causedBy = [...bySector.entries()]
+      .map(([sector, count]) => ({ sector, count, share: rate(count, opened) }))
+      .sort((a, b) => b.count - a.count || a.sector.localeCompare(b.sector));
+    const internal = causedBy.filter((c) => c.sector !== 'NO_FAILURE' && c.sector !== 'EXTERNAL').reduce((n, c) => n + c.count, 0);
+    const round1 = (h: number | null) => (h === null ? null : Math.round(h * 10) / 10);
+
+    return {
+      opened,
+      // Share of support volume created by a failure in some internal sector.
+      shareCausedByInternalFailures: rate(internal, opened),
+      causedBy,
+      byReason: byReason
+        .map((r) => ({ reason: r.reason, count: r._count }))
+        .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+      byMarket: Object.fromEntries(
+        perMarket.map((m) => [
+          m.code,
+          {
+            opened: num(m.opened),
+            medianFirstResponseHours: round1(m.first_response_h),
+            medianResolutionHours: round1(m.resolution_h),
+            reopenRate: rate(num(m.reopened), num(m.opened)),
+          },
+        ]),
+      ),
     };
   }
 

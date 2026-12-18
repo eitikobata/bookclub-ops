@@ -127,6 +127,7 @@ export class FulfillmentService {
           data: {
             batchId: batch.id,
             customerId,
+            createdAt: now,
             addressSnapshot: {
               line1: address.line1,
               line2: address.line2,
@@ -255,6 +256,7 @@ export class FulfillmentService {
       const replacement = await tx.shipment.create({
         data: {
           customerId: original.customerId,
+          createdAt: now,
           addressSnapshot: {
             line1: address.line1,
             line2: address.line2,
