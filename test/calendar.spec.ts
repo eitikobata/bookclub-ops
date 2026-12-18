@@ -113,6 +113,7 @@ describe('live scheduling', () => {
     const calendarJobs = async () => (await raw.getJobs(['waiting', 'active', 'completed', 'failed', 'delayed'])).filter((j) => j.name === 'calendar' && !j.repeatJobKey).length;
     const before = await calendarJobs();
     process.env.SIMULATOR_ENABLED = 'false';
+    process.env.CALENDAR_BOOT_DELAY_MS = '0';
     try {
       await queue.onModuleInit();
       await queue.onModuleInit(); // a second instance booting the same day
@@ -138,8 +139,55 @@ describe('live scheduling', () => {
       expect(job).toMatchObject({ state: 'completed' });
     } finally {
       delete process.env.SIMULATOR_ENABLED;
+      delete process.env.CALENDAR_BOOT_DELAY_MS;
       await queue.onModuleInit(); // back to demo: the calendar schedule is removed
     }
     expect(await (await admin('/schedulers')).json()).not.toContain('calendar-tick');
+  });
+
+  it('the boot run is delayed by default, so an older container still draining the queue cannot take it', async () => {
+    const queue = app.get(FulfillmentQueue);
+    const raw = app.get<Queue>(getQueueToken(FULFILLMENT_QUEUE));
+    const bootId = calendarBootJobId();
+    await (await raw.getJob(bootId))?.remove();
+    process.env.SIMULATOR_ENABLED = 'false';
+    try {
+      await queue.onModuleInit();
+      const job = await raw.getJob(bootId);
+      expect(await job!.getState()).toBe('delayed');
+      expect(job!.opts.delay).toBe(60_000);
+    } finally {
+      delete process.env.SIMULATOR_ENABLED;
+      await (await raw.getJob(bootId))?.remove();
+      await queue.onModuleInit();
+    }
+  });
+
+  it("a failed boot run (e.g. taken by an old container) is replaced by the next boot the same day", async () => {
+    const queue = app.get(FulfillmentQueue);
+    const raw = app.get<Queue>(getQueueToken(FULFILLMENT_QUEUE));
+    const bootId = calendarBootJobId();
+    await (await raw.getJob(bootId))?.remove();
+    // What an older worker does with a job type it does not know.
+    const stale = await raw.add('calendar-from-the-future', {}, { jobId: bootId });
+    for (let i = 0; i < 100 && !(await stale.isFailed()); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(await stale.isFailed()).toBe(true);
+
+    process.env.SIMULATOR_ENABLED = 'false';
+    process.env.CALENDAR_BOOT_DELAY_MS = '0';
+    try {
+      await queue.onModuleInit();
+      let state;
+      for (let i = 0; i < 100; i++) {
+        state = (await queue.status(bootId))?.state;
+        if (state === 'completed' || state === 'failed') break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(await queue.status(bootId)).toMatchObject({ name: 'calendar', state: 'completed' });
+    } finally {
+      delete process.env.SIMULATOR_ENABLED;
+      delete process.env.CALENDAR_BOOT_DELAY_MS;
+      await queue.onModuleInit();
+    }
   });
 });

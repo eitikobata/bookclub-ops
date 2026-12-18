@@ -24,6 +24,12 @@ export const CALENDAR_CRON = '0 9 * * *';
 /** One boot run per day: instances that start the same day share it (BullMQ ignores a duplicate jobId). */
 export const calendarBootJobId = (now = new Date()) => `calendar-boot-${now.toISOString().slice(0, 10)}`;
 
+/**
+ * The boot run waits a minute: during a rolling deploy the previous container is still running
+ * and consumes the same queue; an older version that does not know the job would fail it.
+ */
+export const calendarBootDelayMs = () => Number(process.env.CALENDAR_BOOT_DELAY_MS ?? 60_000);
+
 /** Producer: the only place jobs are added, with retry and cleanup policy in one spot. */
 @Injectable()
 export class FulfillmentQueue implements OnModuleInit {
@@ -42,7 +48,10 @@ export class FulfillmentQueue implements OnModuleInit {
     try {
       if (live) {
         await this.queue.upsertJobScheduler(CALENDAR_SCHEDULER, { pattern: CALENDAR_CRON, tz: 'UTC' }, { name: 'calendar', data: {} });
-        await this.add({ name: 'calendar', data: {} }, { jobId: calendarBootJobId() });
+        const bootId = calendarBootJobId();
+        const previous = await this.queue.getJob(bootId);
+        if (previous && (await previous.isFailed())) await previous.remove(); // a failed run must not block today's retry
+        await this.add({ name: 'calendar', data: {} }, { jobId: bootId, delay: calendarBootDelayMs() });
       } else {
         await this.queue.removeJobScheduler(CALENDAR_SCHEDULER);
       }
@@ -64,7 +73,7 @@ export class FulfillmentQueue implements OnModuleInit {
     }
   }
 
-  async add(job: FulfillmentJob, opts: { jobId?: string } = {}) {
+  async add(job: FulfillmentJob, opts: { jobId?: string; delay?: number } = {}) {
     const added = await this.queue.add(job.name, job.data, {
       ...opts,
       attempts: 3,
