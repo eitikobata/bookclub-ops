@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { IncidentKind, Sector } from '../generated/prisma/client.ts';
+import { IncidentKind, Prisma, Sector } from '../generated/prisma/client.ts';
 import type { Db } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { clock } from '../common/clock.ts';
@@ -16,10 +16,33 @@ export const ESTIMATED_COST_CENTS: Partial<Record<IncidentKind, Record<string, n
   TICKET: { USD: 500, BRL: 1200 }, // per handling round (opened, then once per reopen)
 };
 
+/**
+ * Who has to act on a problem: the sector where it started. A third party (carrier, card
+ * network) cannot be asked to act, so then it is the sector where the problem landed.
+ */
+export function ownerOf(originSector: Sector, surfacedIn: Sector): Sector {
+  return originSector === 'EXTERNAL' ? surfacedIn : originSector;
+}
+
+/**
+ * Closes the open problems that the domain itself just solved (a valid address arrived, the
+ * copy was reserved, the charge went through), with a timeline entry saying why. Real data
+ * only: demo visitors' sandboxes never reach here.
+ */
+export async function resolveBySystem(db: Db, where: Prisma.IncidentWhereInput, note: string, actorName = 'System') {
+  const open = await db.incident.findMany({ where: { ...where, status: { not: 'RESOLVED' } }, select: { id: true } });
+  if (!open.length) return 0;
+  const at = clock.now();
+  await db.incident.updateMany({ where: { id: { in: open.map((i) => i.id) } }, data: { status: 'RESOLVED', resolvedAt: at } });
+  await db.incidentAction.createMany({ data: open.map((i) => ({ incidentId: i.id, kind: 'RESOLVE' as const, note, actorName, at })) });
+  return open.length;
+}
+
 export interface RecordIncidentInput {
   marketId: string;
   kind: IncidentKind;
   refId: string;
+  customerId?: string | null; // the customer the problem belongs to, when there is one
   surfacedIn: Sector;
   causeCode: string;
   costCents?: number; // exact cost; when absent the estimate for the kind is used
@@ -45,9 +68,11 @@ export class IncidentsService {
         marketId: input.marketId,
         kind: input.kind,
         refId: input.refId,
+        customerId: input.customerId ?? null,
         surfacedIn: input.surfacedIn,
         causeCode: cause.code,
         originSector: cause.originSector,
+        ownerSector: ownerOf(cause.originSector, input.surfacedIn),
         costCents: input.costCents ?? (ESTIMATED_COST_CENTS[input.kind]?.[input.currency] ?? 0) * (input.units ?? 1),
         currency: input.currency,
         classifiedBy: 'RULE',

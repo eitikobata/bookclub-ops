@@ -283,6 +283,7 @@ export class FulfillmentService {
           marketId: original.customer.marketId,
           kind: 'RESHIP',
           refId: record.id,
+          customerId: original.customerId,
           surfacedIn: 'LOGISTICS',
           causeCode,
           costCents: (RESHIP_COST_CENTS[currency] ?? 0) * original.items.length,
@@ -335,8 +336,9 @@ export class FulfillmentService {
     for (const refId of entitlementIds) {
       const exists = await tx.incident.findFirst({ where: { kind: 'FULFILLMENT_BLOCKED', refId, causeCode: 'ADDRESS_INVALID' } });
       if (exists) continue;
+      const ent = await tx.entitlement.findUniqueOrThrow({ where: { id: refId }, select: { customerId: true } });
       await this.incidents.record(
-        { marketId, kind: 'FULFILLMENT_BLOCKED', refId, surfacedIn: 'LOGISTICS', causeCode: 'ADDRESS_INVALID', currency },
+        { marketId, kind: 'FULFILLMENT_BLOCKED', refId, customerId: ent.customerId, surfacedIn: 'LOGISTICS', causeCode: 'ADDRESS_INVALID', currency },
         tx,
       );
     }

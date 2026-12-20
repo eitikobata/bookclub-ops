@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ClassifiedBy, Prisma, Ticket, TicketStatus } from '../generated/prisma/client.ts';
-import { ESTIMATED_COST_CENTS, IncidentsService } from '../incidents/incidents.service.ts';
+import { ESTIMATED_COST_CENTS, ownerOf, IncidentsService } from '../incidents/incidents.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { NO_CAUSE, TicketFacts } from './support.types.ts';
 import { classifyTicket } from './ticket-classifier.ts';
@@ -121,7 +121,7 @@ export class SupportService {
 
     if (!current) {
       const created = await this.incidents.record(
-        { marketId: ticket.marketId, kind: 'TICKET', refId: ticket.id, surfacedIn: 'SUPPORT', causeCode: ticket.causeCode, costCents, currency, at: ticket.openedAt },
+        { marketId: ticket.marketId, kind: 'TICKET', refId: ticket.id, customerId: ticket.customerId, surfacedIn: 'SUPPORT', causeCode: ticket.causeCode, costCents, currency, at: ticket.openedAt },
         tx,
       );
       if (classifiedBy === 'HUMAN') await tx.incident.update({ where: { id: created.id }, data: { classifiedBy } });
@@ -130,7 +130,14 @@ export class SupportService {
     const cause = await tx.cause.findUniqueOrThrow({ where: { code: ticket.causeCode } });
     await tx.incident.update({
       where: { id: current.id },
-      data: { causeCode: cause.code, originSector: cause.originSector, classifiedBy, costCents },
+      data: {
+        causeCode: cause.code,
+        originSector: cause.originSector,
+        ownerSector: ownerOf(cause.originSector, current.surfacedIn),
+        customerId: ticket.customerId,
+        classifiedBy,
+        costCents,
+      },
     });
   }
 

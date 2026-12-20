@@ -31,7 +31,7 @@ export class WorkspaceController {
   @Get('incidents')
   incidents(@CurrentAuth() auth: AuthContext, @Query('from') from?: string, @Query('to') to?: string, @Query('sector') sector?: string) {
     if (sector !== undefined && !Object.values(Sector).includes(sector as Sector)) throw new BadRequestException('unknown sector');
-    return this.workspace.incidents(scopeOf(auth.user), parseDateRange(from, to), sector as Sector | undefined);
+    return this.workspace.incidents(scopeOf(auth.user), parseDateRange(from, to), sector as Sector | undefined, auth.sandbox);
   }
 
   /** The support queue: support staff and management. */

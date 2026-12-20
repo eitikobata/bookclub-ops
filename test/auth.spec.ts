@@ -5,6 +5,7 @@ import { hashPassword } from '../src/auth/password.ts';
 import { PERSONAS, seedPersonas } from '../src/demo/personas.ts';
 import { seedDemo } from '../src/demo/seed-data.ts';
 import { MarketCode, Role, Sector } from '../src/generated/prisma/client.ts';
+import { ownerOf } from '../src/incidents/incidents.service.ts';
 import { PrismaService } from '../src/prisma/prisma.service.ts';
 import { createTestApp } from './app.ts';
 import { resetDb } from './helpers.ts';
@@ -190,6 +191,7 @@ describe('what each person sees', () => {
         surfacedIn,
         causeCode,
         originSector: cause.originSector,
+        ownerSector: ownerOf(cause.originSector, surfacedIn),
         costCents,
         currency: m.currency,
         at: new Date('2027-01-10T00:00:00Z'),

@@ -1,7 +1,8 @@
 import type { Cause, IncidentView, Sector } from '../api';
 import { FlowDiagram } from '../components/FlowDiagram';
-import { amount, day, SECTOR, usd } from '../labels';
+import { amount, day, SECTOR, STATUS, usd } from '../labels';
 import { useApi } from '../useApi';
+import { useConsole } from '../context';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -10,7 +11,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * `sector` is only passed by management; staff always get their own.
  */
 export function SectorView({ causes, sector }: { causes: Map<string, Cause>; sector?: Sector }) {
-  const { data, error } = useApi<IncidentView>(`/incidents${sector ? `?sector=${sector}` : ''}`);
+  const { version, openProblem } = useConsole();
+  const { data, error } = useApi<IncidentView>(`/incidents${sector ? `?sector=${sector}` : ''}`, version);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="loading">Loading the last 30 days…</p>;
 
@@ -20,7 +22,7 @@ export function SectorView({ causes, sector }: { causes: Map<string, Cause>; sec
   const causedMap = new Map<string, (typeof data.byCause)[number]>();
   for (const c of data.byCause.filter((c) => c.relation === 'ORIGINATED' || c.relation === 'BOTH')) {
     const acc = causedMap.get(c.cause);
-    causedMap.set(c.cause, acc ? { ...acc, count: acc.count + c.count, costUsdCents: acc.costUsdCents + c.costUsdCents } : c);
+    causedMap.set(c.cause, acc ? { ...acc, count: acc.count + c.count, open: acc.open + c.open, costUsdCents: acc.costUsdCents + c.costUsdCents } : c);
   }
   const caused = [...causedMap.values()].sort((a, b) => b.count - a.count);
   const received = data.byCause.filter((c) => c.relation === 'SURFACED');
@@ -54,7 +56,10 @@ export function SectorView({ causes, sector }: { causes: Map<string, Cause>; sec
             <ul>
               {caused.map((c) => (
                 <li key={c.cause}>
-                  <span className="what">{describe(c.cause)}</span>
+                  <span className="what">
+                    {describe(c.cause)}
+                    {c.open > 0 && <span className="from"> {c.open} still open</span>}
+                  </span>
                   <span className="count">{c.count}</span>
                   <span className="cost">{usd(c.costUsdCents)}</span>
                 </li>
@@ -74,7 +79,7 @@ export function SectorView({ causes, sector }: { causes: Map<string, Cause>; sec
               {received.map((c) => (
                 <li key={`${c.cause}-${c.relation}`}>
                   <span className="what">
-                    {describe(c.cause)} <span className="from">from {SECTOR[c.originSector].toLowerCase()}</span>
+                    {describe(c.cause)} <span className="from">from {SECTOR[c.originSector].toLowerCase()}{c.open > 0 ? `, ${c.open} still open` : ''}</span>
                   </span>
                   <span className="count">{c.count}</span>
                   <span className="cost">{usd(c.costUsdCents)}</span>
@@ -102,6 +107,7 @@ export function SectorView({ causes, sector }: { causes: Map<string, Cause>; sec
               <th scope="col">What happened</th>
               <th scope="col">Started in</th>
               <th scope="col">Landed on</th>
+              <th scope="col">Status</th>
               <th scope="col">Cost</th>
             </tr>
           </thead>
@@ -110,9 +116,16 @@ export function SectorView({ causes, sector }: { causes: Map<string, Cause>; sec
               <tr key={r.id}>
                 <td>{day(r.at)}</td>
                 <td>{r.market}</td>
-                <td>{describe(r.cause)}</td>
+                <td>
+                  <button type="button" className="link" onClick={() => openProblem(r.id)}>
+                    {describe(r.cause)}
+                  </button>
+                </td>
                 <td className={r.originSector === own ? 'mark-caused' : undefined}>{SECTOR[r.originSector]}</td>
                 <td className={r.surfacedIn === own ? 'mark-landed' : undefined}>{SECTOR[r.surfacedIn]}</td>
+                <td>
+                  <span className={`status status-${r.status.toLowerCase()}`}>{STATUS[r.status]}</span>
+                </td>
                 <td>{amount(r.costCents, r.currency)}</td>
               </tr>
             ))}

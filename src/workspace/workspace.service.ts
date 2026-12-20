@@ -4,6 +4,7 @@ import { DAY } from '../common/dates.ts';
 import { fxToUsd, MetricsService } from '../metrics/metrics.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import type { Scope } from '../auth/session.guard.ts';
+import { IncidentWorkflowService } from '../incidents/incident-workflow.service.ts';
 
 type Relation = 'ORIGINATED' | 'SURFACED' | 'BOTH';
 
@@ -17,9 +18,10 @@ export class WorkspaceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly metrics: MetricsService,
+    private readonly workflow: IncidentWorkflowService,
   ) {}
 
-  async incidents(scope: Scope, range: { from?: Date; to?: Date }, sectorFilter?: Sector) {
+  async incidents(scope: Scope, range: { from?: Date; to?: Date }, sectorFilter?: Sector, sandbox: string | null = null) {
     const to = range.to ?? (await this.metrics.today());
     const from = range.from ?? new Date(to.getTime() - 30 * DAY);
     const sector = scope.sector ?? sectorFilter ?? null; // STAFF can never widen their own sector
@@ -29,11 +31,14 @@ export class WorkspaceService {
       market: scope.markets ? { code: { in: scope.markets } } : undefined,
       OR: sector ? [{ originSector: sector }, { surfacedIn: sector }] : undefined,
     };
-    const rows = await this.prisma.incident.findMany({
+    const fetched = await this.prisma.incident.findMany({
       where,
       orderBy: [{ at: 'desc' }, { id: 'asc' }],
       include: { market: { select: { code: true } } },
     });
+    // A demo visitor sees the effect of their own work in the numbers too.
+    const overlay = await this.workflow.statusOverlay(sandbox, fetched.map((r) => r.id));
+    const rows = fetched.map((r) => ({ ...r, ...(overlay.get(r.id) ?? {}) }));
 
     const relation = (r: { originSector: Sector; surfacedIn: Sector }): Relation | null => {
       if (!sector) return null;
@@ -43,14 +48,25 @@ export class WorkspaceService {
 
     const usd = (r: { costCents: number; currency: string }) => Math.round(r.costCents * fxToUsd(r.currency));
 
-    const byCause = new Map<string, { cause: string; relation: Relation | null; originSector: Sector; count: number; costCents: Record<string, number>; costUsdCents: number }>();
+    const byCause = new Map<string, { cause: string; relation: Relation | null; originSector: Sector; count: number; open: number; costCents: Record<string, number>; costUsdCents: number }>();
+    // Who is fixing what: per owner, what is still to do and how long resolving takes.
+    const owners = new Map<Sector, { sector: Sector; open: number; inProgress: number; resolved: number; hoursToResolve: number[] }>();
     // Where problems start and where they land, as pairs: the data behind the flow diagram.
     const flows = new Map<string, { from: Sector; to: Sector; count: number; costUsdCents: number }>();
     for (const r of rows) {
       const rel = relation(r);
       const key = `${r.causeCode}|${rel}`;
-      const acc = byCause.get(key) ?? { cause: r.causeCode, relation: rel, originSector: r.originSector, count: 0, costCents: {}, costUsdCents: 0 };
+      const acc = byCause.get(key) ?? { cause: r.causeCode, relation: rel, originSector: r.originSector, count: 0, open: 0, costCents: {}, costUsdCents: 0 };
       acc.count++;
+      if (r.status !== 'RESOLVED') acc.open++;
+      const own = owners.get(r.ownerSector) ?? { sector: r.ownerSector, open: 0, inProgress: 0, resolved: 0, hoursToResolve: [] };
+      if (r.status === 'OPEN') own.open++;
+      else if (r.status === 'IN_PROGRESS') own.inProgress++;
+      else {
+        own.resolved++;
+        if (r.resolvedAt) own.hoursToResolve.push((r.resolvedAt.getTime() - r.at.getTime()) / 3600_000);
+      }
+      owners.set(r.ownerSector, own);
       acc.costCents[r.currency] = (acc.costCents[r.currency] ?? 0) + r.costCents;
       acc.costUsdCents += usd(r);
       byCause.set(key, acc);
@@ -67,6 +83,9 @@ export class WorkspaceService {
       period: { from: from.toISOString(), to: to.toISOString() },
       total: rows.length,
       byCause: [...byCause.values()].sort((a, b) => b.count - a.count || a.cause.localeCompare(b.cause)),
+      owners: [...owners.values()]
+        .map(({ hoursToResolve, ...o }) => ({ ...o, medianHoursToResolve: median(hoursToResolve) }))
+        .sort((a, b) => b.open + b.inProgress - (a.open + a.inProgress) || a.sector.localeCompare(b.sector)),
       flows: [...flows.values()].sort((a, b) => b.costUsdCents - a.costUsdCents || a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
       recent: rows.slice(0, 50).map((r) => ({
         id: r.id,
@@ -77,6 +96,8 @@ export class WorkspaceService {
         originSector: r.originSector,
         surfacedIn: r.surfacedIn,
         relation: relation(r),
+        ownerSector: r.ownerSector,
+        status: r.status,
         costCents: r.costCents,
         currency: r.currency,
         refId: r.refId,
@@ -97,7 +118,7 @@ export class WorkspaceService {
       },
       orderBy: [{ openedAt: 'desc' }, { id: 'asc' }],
       take: Math.min(Math.max(limit, 1), 200),
-      include: { market: { select: { code: true } }, customer: { select: { email: true, name: true } }, cause: true },
+      include: { market: { select: { code: true } }, customer: { select: { id: true, email: true, name: true } }, cause: true },
     });
     return rows.map((t) => ({
       id: t.id,
@@ -115,4 +136,11 @@ export class WorkspaceService {
       cause: t.cause ? { code: t.cause.code, originSector: t.cause.originSector, classifiedBy: t.classifiedBy } : null,
     }));
   }
+}
+
+function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return Math.round((s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) * 10) / 10;
 }

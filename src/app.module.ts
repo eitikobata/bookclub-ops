@@ -5,6 +5,9 @@ import { AdminGuard } from './admin/admin.guard.ts';
 import { AuthController, UsersController } from './auth/auth.controller.ts';
 import { AuthService } from './auth/auth.service.ts';
 import { SessionGuard } from './auth/session.guard.ts';
+import { WorkController } from './incidents/work.controller.ts';
+import { IncidentWorkflowService } from './incidents/incident-workflow.service.ts';
+import { CustomersService } from './customers/customers.service.ts';
 import { WorkspaceController } from './workspace/workspace.controller.ts';
 import { WorkspaceService } from './workspace/workspace.service.ts';
 import { BillingService } from './billing/billing.service.ts';
@@ -34,9 +37,11 @@ import { SupportService } from './support/support.service.ts';
     }),
     BullModule.registerQueue({ name: FULFILLMENT_QUEUE }),
   ],
-  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AirysWebhookController, AdminController, AuthController, UsersController, WorkspaceController],
+  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AirysWebhookController, AdminController, AuthController, UsersController, WorkspaceController, WorkController],
   providers: [
     InventoryService,
+    IncidentWorkflowService,
+    CustomersService,
     IncidentsService,
     EntitlementsService,
     InboundEventsService,

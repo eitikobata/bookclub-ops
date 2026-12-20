@@ -1,5 +1,6 @@
 import type { Db } from '../inventory/inventory.service.ts';
 import { clock } from '../common/clock.ts';
+import { resolveBySystem } from '../incidents/incidents.service.ts';
 
 export interface PostalAddress {
   line1: string | null;
@@ -19,7 +20,7 @@ export function isShippable(a: PostalAddress): boolean {
 }
 
 /** Stores the address only if it differs from the customer's latest one. */
-export async function recordAddress(db: Db, customerId: string, a: PostalAddress) {
+export async function recordAddress(db: Db, customerId: string, a: PostalAddress, actorName = 'System') {
   const norm = (v: string | null) => v?.trim() ?? '';
   const latest = await db.address.findFirst({ where: { customerId }, orderBy: { createdAt: 'desc' } });
   const same =
@@ -33,7 +34,7 @@ export async function recordAddress(db: Db, customerId: string, a: PostalAddress
   if (same) return latest;
 
   const valid = isShippable(a);
-  return db.address.create({
+  const created = await db.address.create({
     data: {
       customerId,
       line1: norm(a.line1),
@@ -46,6 +47,10 @@ export async function recordAddress(db: Db, customerId: string, a: PostalAddress
       validatedAt: clock.now(),
     },
   });
+  // A shippable address removes the cause: held shipments go out, and the customer's other
+  // problems caused by the bad address (a returned package, the contact about it) are closed.
+  if (valid) await resolveBySystem(db, { causeCode: 'ADDRESS_INVALID', customerId }, 'Valid address on file', actorName);
+  return created;
 }
 
 /** The address a package goes to: the latest shippable one. */

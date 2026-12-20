@@ -56,6 +56,7 @@ model Customer {
   payments      Payment[]
   tickets       Ticket[]
   shipments     Shipment[]
+  incidents     Incident[]
 
   @@unique([marketId, email])
 }
@@ -484,23 +485,68 @@ enum ClassifiedBy {
 // Every operational cost is an incident with two tags:
 // where it surfaced, and where it originated (from its cause).
 model Incident {
-  id           String       @id @default(uuid())
+  id           String         @id @default(uuid())
+  seq          Int            @unique @default(autoincrement()) // creation order: a stable key for the simulator
   marketId     String
+  customerId   String? // when the problem belongs to one customer (a batch-wide delay does not)
   kind         IncidentKind
   refId        String
   surfacedIn   Sector
   causeCode    String
   originSector Sector // copied from the cause; a human may correct it
-  costCents    Int          @default(0)
+  ownerSector  Sector // who has to act: the origin, or where it landed when the origin is a third party
+  status       IncidentStatus @default(OPEN)
+  resolvedAt   DateTime?
+  costCents    Int            @default(0)
   currency     String
-  classifiedBy ClassifiedBy @default(RULE)
-  at           DateTime     @default(now())
+  classifiedBy ClassifiedBy   @default(RULE)
+  at           DateTime       @default(now())
 
-  market Market @relation(fields: [marketId], references: [id])
-  cause  Cause  @relation(fields: [causeCode], references: [code])
+  market   Market           @relation(fields: [marketId], references: [id])
+  customer Customer?        @relation(fields: [customerId], references: [id])
+  cause    Cause            @relation(fields: [causeCode], references: [code])
+  actions  IncidentAction[]
 
   @@index([marketId, at])
   @@index([originSector, at])
+  @@index([ownerSector, status])
+  @@index([customerId])
+}
+
+enum IncidentStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum IncidentActionKind {
+  START
+  RESOLVE
+  REOPEN
+  NOTE
+}
+
+/**
+ * The timeline of a problem: who did what and when. Status on Incident is the latest
+ * transition here. Actions with a sandbox belong to one demo visitor and never change
+ * the Incident row, so the public demo stays intact for the next visitor.
+ */
+model IncidentAction {
+  id         String             @id @default(uuid())
+  incidentId String
+  kind       IncidentActionKind
+  note       String?
+  actorId    String?
+  actorName  String // kept when the user is gone; "System" or "Simulation" for automatic steps
+  sandbox    String?
+  at         DateTime
+  createdAt  DateTime           @default(now())
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actor    User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([incidentId, at])
+  @@index([sandbox, createdAt])
 }
 
 // ───────────────────────── INBOUND INTEGRATIONS ─────────────────────────
@@ -558,7 +604,8 @@ model User {
   lockedUntil        DateTime?
   createdAt          DateTime     @default(now())
 
-  sessions Session[]
+  sessions        Session[]
+  incidentActions IncidentAction[]
 }
 
 /**
@@ -573,6 +620,7 @@ model Session {
   expiresAt  DateTime
   revokedAt  DateTime?
   lastSeenAt DateTime?
+  sandbox    String? // demo visitor key: persona sessions of one browser share their actions
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

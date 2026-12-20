@@ -2,12 +2,14 @@ import type { Cause, IncidentView, Market, Overview as OverviewData } from '../a
 import { FlowDiagram } from '../components/FlowDiagram';
 import { amount, day, pct, SECTOR, usd } from '../labels';
 import { useApi } from '../useApi';
+import { useConsole } from '../context';
 
 const hours = (h: number | null) => (h === null ? 'no data' : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
 export function Overview({ causes }: { causes: Map<string, Cause> }) {
-  const metrics = useApi<OverviewData>('/metrics');
-  const incidents = useApi<IncidentView>('/incidents');
+  const { version } = useConsole();
+  const metrics = useApi<OverviewData>('/metrics', version);
+  const incidents = useApi<IncidentView>('/incidents', version);
   if (metrics.error || incidents.error) return <p className="error">{metrics.error ?? incidents.error}</p>;
   if (!metrics.data || !incidents.data) return <p className="loading">Loading the last 30 days…</p>;
 
@@ -37,6 +39,33 @@ export function Overview({ causes }: { causes: Map<string, Cause> }) {
       <section aria-labelledby="flow-title">
         <h2 id="flow-title">Where problems start and where they land</h2>
         <FlowDiagram flows={incidents.data.flows} />
+      </section>
+
+      <section aria-labelledby="owners-title">
+        <h2 id="owners-title">Who is fixing what</h2>
+        <p className="sub">Problems from these 30 days, by the sector that has to act: the one that caused them, or the one they landed on when a third party did.</p>
+        <table className="data">
+          <thead>
+            <tr>
+              <th scope="col">Owner</th>
+              <th scope="col">Not started</th>
+              <th scope="col">In progress</th>
+              <th scope="col">Resolved</th>
+              <th scope="col">Typical time to resolve</th>
+            </tr>
+          </thead>
+          <tbody>
+            {incidents.data.owners.map((o) => (
+              <tr key={o.sector}>
+                <th scope="row">{SECTOR[o.sector]}</th>
+                <td className={o.open ? 'mark-caused' : undefined}>{o.open}</td>
+                <td>{o.inProgress}</td>
+                <td>{o.resolved}</td>
+                <td>{hours(o.medianHoursToResolve)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
 
       <section aria-labelledby="markets-title">

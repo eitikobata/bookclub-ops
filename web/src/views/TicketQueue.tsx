@@ -1,6 +1,7 @@
 import type { Cause, IncidentView, Ticket } from '../api';
 import { age, REASON, SECTOR } from '../labels';
 import { useApi } from '../useApi';
+import { useConsole } from '../context';
 
 const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };
 
@@ -9,7 +10,8 @@ const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', WHATSAP
  * wrote in: the agent starts the reply knowing whether it is a lost package or a declined card.
  */
 export function TicketQueue({ causes }: { causes: Map<string, Cause> }) {
-  const tickets = useApi<Ticket[]>('/tickets');
+  const { version, openCustomer } = useConsole();
+  const tickets = useApi<Ticket[]>('/tickets', version);
   // The business date (the demo runs on a simulated calendar) comes with any period-bound view.
   const today = useApi<IncidentView>('/incidents');
   if (tickets.error) return <p className="error">{tickets.error}</p>;
@@ -26,7 +28,15 @@ export function TicketQueue({ causes }: { causes: Map<string, Cause> }) {
         <td>{t.market}</td>
         <td>{CHANNEL[t.channel] ?? t.channel}</td>
         <td>{REASON[t.reason] ?? t.reason}</td>
-        <td>{t.customer?.email ?? <span className="muted">not a customer yet</span>}</td>
+        <td>
+          {t.customer ? (
+            <button type="button" className="link" onClick={() => openCustomer(t.customer!.id)}>
+              {t.customer.email}
+            </button>
+          ) : (
+            <span className="muted">not a customer yet</span>
+          )}
+        </td>
         <td>
           {t.cause ? (
             <span className={`cause ${t.cause.originSector === 'EXTERNAL' ? 'cause-external' : 'cause-internal'}`}>

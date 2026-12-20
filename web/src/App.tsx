@@ -1,14 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
-import { api, type Cause, type Me, type Persona, type Sector, session } from './api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, type Cause, type Me, type Persona, sandbox, type Sector, session } from './api';
+import { Panel } from './components/Panel';
+import { ConsoleContext } from './context';
 import { ChangePassword, Landing } from './Landing';
 import { MARKET, SECTOR } from './labels';
 import { useApi } from './useApi';
 import { Overview } from './views/Overview';
 import { SECTORS, SectorView } from './views/SectorView';
 import { TicketQueue } from './views/TicketQueue';
+import { WorkQueue } from './views/WorkQueue';
+import { ProblemPanel } from './views/ProblemPanel';
+import { CustomerPanel } from './views/CustomerPanel';
+import { Customers } from './views/Customers';
 import { ThemeToggle } from './theme';
 
-type Tab = 'overview' | 'sector' | 'queue';
+type Tab = 'overview' | 'work' | 'sector' | 'queue' | 'customers';
+type Sheet = { type: 'problem' | 'customer'; id: string };
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -30,20 +37,41 @@ export function App() {
 
 function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void; onLeave: () => void }) {
   const isManager = me.role !== 'STAFF';
+  // Staff open on their work list: what to do comes before how the month went.
   const tabs: { id: Tab; label: string }[] = isManager
     ? [
         { id: 'overview', label: 'Overview' },
+        { id: 'work', label: 'Problems to fix' },
         { id: 'sector', label: 'Sectors' },
         { id: 'queue', label: 'Support queue' },
+        { id: 'customers', label: 'Customers' },
       ]
-    : [{ id: 'sector', label: `${SECTOR[me.sector!]}` }, ...(me.sector === 'SUPPORT' ? [{ id: 'queue' as Tab, label: 'Support queue' }] : [])];
+    : [
+        { id: 'work', label: 'To fix' },
+        ...(me.sector === 'SUPPORT' ? [{ id: 'queue' as Tab, label: 'Support queue' }] : []),
+        { id: 'sector', label: `${SECTOR[me.sector!]} numbers` },
+        { id: 'customers', label: 'Customers' },
+      ];
   const [tab, setTab] = useState<Tab>(tabs[0].id);
   const [sector, setSector] = useState<Sector>('FINANCE');
   const causeList = useApi<Cause[]>('/causes');
   const causes = useMemo(() => new Map((causeList.data ?? []).map((c) => [c.code, c])), [causeList.data]);
   const personas = useApi<Persona[]>(me.isPersona ? '/auth/personas' : null);
 
-  useEffect(() => setTab(tabs[0].id), [me.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [version, setVersion] = useState(0);
+  const [sheets, setSheets] = useState<Sheet[]>([]);
+  const changed = useCallback(() => setVersion((v) => v + 1), []);
+  const openProblem = useCallback((id: string) => setSheets((s) => [...s, { type: 'problem', id }]), []);
+  const openCustomer = useCallback((id: string) => setSheets((s) => [...s, { type: 'customer', id }]), []);
+  const closeSheets = useCallback(() => setSheets([]), []);
+  const back = useCallback(() => setSheets((s) => s.slice(0, -1)), []);
+  const ctx = useMemo(() => ({ me, version, changed, openProblem, openCustomer }), [me, version, changed, openProblem, openCustomer]);
+  const sheet = sheets.at(-1);
+
+  useEffect(() => {
+    setTab(tabs[0].id);
+    setSheets([]);
+  }, [me.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leave = async () => {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
@@ -51,9 +79,10 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
     onLeave();
   };
   const switchTo = async (id: string) => {
-    const r = await api<{ token: string; user: Me }>('/auth/persona', { method: 'POST', body: JSON.stringify({ id }) });
+    const r = await api<{ token: string; user: Me; sandbox: string }>('/auth/persona', { method: 'POST', body: JSON.stringify({ id, sandbox: sandbox.get() }) });
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
     session.set(r.token);
+    sandbox.set(r.sandbox);
     onSwitch(r.user);
   };
 
@@ -62,6 +91,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
     : `${SECTOR[me.sector!].toLowerCase()}, ${me.markets.length === 1 ? MARKET[me.markets[0]] : 'both markets'}`;
 
   return (
+    <ConsoleContext.Provider value={ctx}>
     <div className="console">
       <header className="bar">
         <p className="brand">Bookclub ops</p>
@@ -95,8 +125,10 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         </div>
       </header>
 
-      <main>
+      <main key={me.id}>
         {tab === 'overview' && <Overview causes={causes} />}
+        {tab === 'work' && <WorkQueue />}
+        {tab === 'customers' && <Customers />}
         {tab === 'sector' &&
           (isManager ? (
             <>
@@ -114,6 +146,13 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
           ))}
         {tab === 'queue' && <TicketQueue causes={causes} />}
       </main>
+
+      {sheet && (
+        <Panel key={`${sheet.type}-${sheet.id}`} title={sheet.type === 'problem' ? 'Problem' : 'Customer'} onClose={closeSheets} onBack={sheets.length > 1 ? back : undefined}>
+          {sheet.type === 'problem' ? <ProblemPanel id={sheet.id} /> : <CustomerPanel id={sheet.id} />}
+        </Panel>
+      )}
     </div>
+    </ConsoleContext.Provider>
   );
 }

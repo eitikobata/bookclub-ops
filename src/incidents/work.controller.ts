@@ -1,0 +1,54 @@
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { IncidentStatus, Sector } from '../generated/prisma/client.ts';
+import { type AuthContext, CurrentAuth, SessionGuard } from '../auth/session.guard.ts';
+import { CustomersService } from '../customers/customers.service.ts';
+import { IncidentWorkflowService, type QueueFilter } from './incident-workflow.service.ts';
+
+const actorOf = (auth: AuthContext) => ({ user: auth.user, sandbox: auth.sandbox });
+
+/** Work: the problems each sector has to act on, one problem's timeline, and the customer card. */
+@Controller()
+@UseGuards(SessionGuard)
+export class WorkController {
+  constructor(
+    private readonly workflow: IncidentWorkflowService,
+    private readonly customers: CustomersService,
+  ) {}
+
+  /** The caller's sector queue; management may pick a sector (or see every owner). */
+  @Get('work')
+  queue(@CurrentAuth() auth: AuthContext, @Query('status') status?: string, @Query('sector') sector?: string) {
+    if (sector !== undefined && !Object.values(Sector).includes(sector as Sector)) throw new BadRequestException('unknown sector');
+    if (status !== undefined && status !== 'active' && !Object.values(IncidentStatus).includes(status as IncidentStatus)) {
+      throw new BadRequestException('status must be active, OPEN, IN_PROGRESS or RESOLVED');
+    }
+    return this.workflow.queue(actorOf(auth), { status: status as QueueFilter | undefined, sector: sector as Sector | undefined });
+  }
+
+  @Get('incidents/:id')
+  incident(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.workflow.detail(actorOf(auth), id);
+  }
+
+  @Post('incidents/:id/actions')
+  @HttpCode(200)
+  act(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Body() body: { kind?: unknown; note?: unknown }) {
+    return this.workflow.act(actorOf(auth), id, body?.kind, body?.note);
+  }
+
+  @Get('customers')
+  search(@CurrentAuth() auth: AuthContext, @Query('q') q?: string) {
+    return this.customers.search(actorOf(auth), q ?? '');
+  }
+
+  @Get('customers/:id')
+  card(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.customers.card(actorOf(auth), id);
+  }
+
+  @Post('customers/:id/address')
+  @HttpCode(200)
+  address(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Body() body: unknown) {
+    return this.customers.fixAddress(actorOf(auth), id, body);
+  }
+}

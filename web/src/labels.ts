@@ -44,3 +44,29 @@ export function age(fromIso: string, toIso: string): string {
   if (h < 48) return `${Math.round(h)} hours`;
   return `${Math.round(h / 24)} days`;
 }
+
+export const STATUS: Record<string, string> = { OPEN: 'Open', IN_PROGRESS: 'In progress', RESOLVED: 'Resolved' };
+
+/** What kind of record a problem is attached to, in words. */
+export const KIND: Record<string, string> = {
+  OVERSELL: 'Copy sold without stock',
+  TICKET: 'Customer contact',
+  REFUND: 'Refund',
+  RESHIP: 'Package sent again',
+  CANCELLATION: 'Cancellation',
+  PAYMENT_FAILURE: 'Declined charge',
+  FULFILLMENT_BLOCKED: 'Shipment on hold',
+  LATE_DISPATCH: 'Late batch',
+};
+
+export const ACTION: Record<string, string> = {
+  START: 'Started working on it',
+  RESOLVE: 'Resolved',
+  REOPEN: 'Reopened',
+  NOTE: 'Note',
+};
+
+export const when = (iso: string) =>
+  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+
+export const hoursOrDays = (h: number | null) => (h === null ? 'none yet' : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);

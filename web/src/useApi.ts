@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 
-/** Loads a path and reloads when it changes. `path: null` waits. */
-export function useApi<T>(path: string | null) {
+/** Loads a path and reloads when it (or `version`) changes. `path: null` waits. */
+export function useApi<T>(path: string | null, version = 0) {
   const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
   useEffect(() => {
     if (!path) return;
@@ -14,6 +14,6 @@ export function useApi<T>(path: string | null) {
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, version]);
   return state;
 }

@@ -15,6 +15,7 @@ export const AllowTemporaryPassword = () => SetMetadata(ALLOW_TEMP_PASSWORD, tru
 export interface AuthContext {
   user: User;
   sessionId: string;
+  sandbox: string | null; // set for demo persona sessions: their changes stay in this sandbox
 }
 type AuthedRequest = Request & { auth?: AuthContext };
 

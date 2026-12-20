@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { IncidentsService } from '../incidents/incidents.service.ts';
+import { IncidentsService, resolveBySystem } from '../incidents/incidents.service.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { clock } from '../common/clock.ts';
@@ -44,6 +44,9 @@ export class EntitlementsService {
           where: { id: ent.id },
           data: { status: 'RESERVED', reservedAt: clock.now() },
         });
+        if (ent.status === 'BACKORDER') {
+          await resolveBySystem(tx, { kind: 'OVERSELL', refId: ent.id }, 'Copy reserved after restock');
+        }
         return { outcome: 'RESERVED', available: available - 1 };
       }
 
@@ -55,6 +58,7 @@ export class EntitlementsService {
           marketId: ent.customer.marketId,
           kind: 'OVERSELL',
           refId: ent.id,
+          customerId: ent.customerId,
           surfacedIn: 'LOGISTICS',
           causeCode: 'OVERSELL',
           currency: ent.customer.market.currency,

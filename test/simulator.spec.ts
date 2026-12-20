@@ -34,7 +34,7 @@ async function fingerprint() {
     prisma.payment.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
     prisma.entitlement.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
     prisma.shipment.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
-    prisma.incident.groupBy({ by: ['kind', 'causeCode'], _count: true, orderBy: [{ kind: 'asc' }, { causeCode: 'asc' }] }),
+    prisma.incident.groupBy({ by: ['kind', 'causeCode', 'status'], _count: true, orderBy: [{ kind: 'asc' }, { causeCode: 'asc' }, { status: 'asc' }] }),
     prisma.inventoryMovement.aggregate({ _sum: { qty: true }, _count: true }),
   ]);
   return { customers, subscriptions, payments, entitlements, shipments, incidents, movements };
@@ -132,6 +132,53 @@ describe('simulated operation: 75 days, seed 7', () => {
       WHERE "firstResponseAt" < "openedAt" OR "resolvedAt" < "firstResponseAt"
          OR (status = 'RESOLVED' AND ("firstResponseAt" IS NULL OR "resolvedAt" IS NULL))`;
     expect(Number(order[0].n)).toBe(0);
+  });
+
+  it('problems are worked over later days: old ones mostly resolved, recent ones in the queues', async () => {
+    const end = new Date(Math.max(...(await prisma.incident.findMany({ select: { at: true } })).map((i) => i.at.getTime())));
+    const old = await prisma.incident.groupBy({ by: ['status'], where: { at: { lt: new Date(end.getTime() - 30 * 86_400_000) } }, _count: true });
+    const recent = await prisma.incident.groupBy({ by: ['status'], where: { at: { gte: new Date(end.getTime() - 3 * 86_400_000) } }, _count: true });
+    const share = (rows: { status: string; _count: number }[], status: string) =>
+      (rows.find((r) => r.status === status)?._count ?? 0) / rows.reduce((n, r) => n + r._count, 0);
+    expect(share(old, 'RESOLVED')).toBeGreaterThan(0.6);
+    expect(share(recent, 'RESOLVED')).toBeLessThan(0.5);
+
+    // Every status change is on the timeline, by whoever made it.
+    const resolved = await prisma.incident.findMany({ where: { status: 'RESOLVED' }, include: { actions: { orderBy: { at: 'asc' } } } });
+    for (const i of resolved) {
+      expect(i.resolvedAt).not.toBeNull();
+      expect(i.actions.at(-1)).toMatchObject({ kind: 'RESOLVE', at: i.resolvedAt });
+    }
+    const inProgress = await prisma.incident.findMany({ where: { status: 'IN_PROGRESS' }, include: { actions: true } });
+    expect(inProgress.length).toBeGreaterThan(0);
+    for (const i of inProgress) expect(i.actions.map((a) => a.kind)).toEqual(['START']);
+  });
+
+  it('a blocked shipment or a backorder is closed by the fix itself, never by a note', async () => {
+    const closed = await prisma.incidentAction.findMany({
+      where: { kind: 'RESOLVE', incident: { kind: { in: ['FULFILLMENT_BLOCKED', 'OVERSELL'] } } },
+      // (an address fix also closes other problems with that cause; those are checked elsewhere)
+      include: { incident: true },
+    });
+    expect(new Set(closed.map((a) => a.incident.kind))).toEqual(new Set(['FULFILLMENT_BLOCKED', 'OVERSELL']));
+    for (const a of closed) {
+      expect(a.note).toBe(a.incident.kind === 'OVERSELL' ? 'Copy reserved after restock' : 'Valid address on file');
+    }
+  });
+
+  it('a declined charge is settled when a later charge from the customer goes through', async () => {
+    const settled = await prisma.incidentAction.count({ where: { kind: 'RESOLVE', note: 'A later charge went through', incident: { kind: 'PAYMENT_FAILURE' } } });
+    expect(settled).toBeGreaterThan(0);
+  });
+
+  it('each problem has an owner who can act, and the customer it belongs to', async () => {
+    const all = await prisma.incident.findMany();
+    for (const i of all) {
+      expect(i.ownerSector).toBe(i.originSector === 'EXTERNAL' ? i.surfacedIn : i.originSector);
+      expect(i.ownerSector).not.toBe('EXTERNAL');
+      if (i.kind === 'LATE_DISPATCH') expect(i.customerId).toBeNull();
+      else expect(i.customerId).not.toBeNull();
+    }
   });
 
   it('canceled subscriptions keep no future undelivered entitlement', async () => {

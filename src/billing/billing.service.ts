@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { recordAddress } from '../customers/address.ts';
 import { Prisma } from '../generated/prisma/client.ts';
 import { EntitlementsService, ReserveResult } from '../entitlements/entitlements.service.ts';
-import { IncidentsService } from '../incidents/incidents.service.ts';
+import { IncidentsService, resolveBySystem } from '../incidents/incidents.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { BillingCustomer, CancellationFacts, InvoiceFacts, UnknownPriceError } from './billing.types.ts';
 import { clock } from '../common/clock.ts';
@@ -64,6 +64,8 @@ export class BillingService {
         },
         update: { status: 'SUCCEEDED', amountCents: facts.amountCents, at: clock.now() },
       });
+      // A charge that goes through settles the customer's earlier declined charges.
+      await resolveBySystem(tx, { kind: 'PAYMENT_FAILURE', customerId }, 'A later charge went through');
 
       // Cycles covered by the period: the next cycles, from the one open at the period start,
       // that this subscription has not received yet. (A customer who signs up before a cycle
@@ -140,6 +142,7 @@ export class BillingService {
           marketId: planVersion.plan.marketId,
           kind: 'PAYMENT_FAILURE',
           refId: payment.id,
+          customerId: payment.customerId,
           surfacedIn: 'FINANCE',
           causeCode: 'PAYMENT_FAILED',
           costCents: facts.amountCents,
@@ -190,6 +193,7 @@ export class BillingService {
           marketId: subscription.customer.marketId,
           kind: 'CANCELLATION',
           refId: subscription.id,
+          customerId: subscription.customerId,
           surfacedIn: 'COMMERCIAL',
           causeCode: facts.causeCode,
           costCents: monthlyValue,

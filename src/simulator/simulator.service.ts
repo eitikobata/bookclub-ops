@@ -28,6 +28,27 @@ const SIM_PREFIX = 'sim_';
 const PROVIDER: Record<MarketCode, Provider> = { US: 'STRIPE', BR: 'GURU' };
 /** Longest a simulated ticket lives (answer + resolution + a reopen), with margin. */
 const TICKET_LIFE_DAYS = 10;
+/** Problems older than this that are still open are left alone: a real backlog. */
+const INCIDENT_LIFE_DAYS = 21;
+const hoursMs = (h: number) => h * 3600_000;
+
+/**
+ * What each owner writes when closing a problem in the simulation: the kind of corrective
+ * step a real team would record. Domain-resolved problems (address, stock, charge) usually
+ * close on their own first.
+ */
+const RESOLUTION_NOTES: Record<string, string[]> = {
+  OVERSELL: ['Stock cap lowered for the next cycle', 'Purchase order raised with the supplier'],
+  ADDRESS_INVALID: ['Customer confirmed the address by e-mail', 'Address completed from the order form'],
+  BATCH_LATE: ['Packing moved one day earlier for this club', 'Extra packer booked for the next batch'],
+  WRONG_ITEM: ['Picking list checked; label swap found and fixed', 'Second check added at packing'],
+  PAYMENT_FAILED: ['Customer updated the card', 'Subscription paused at the customer\'s request'],
+  WRONG_INFO: ['Reply macro corrected', 'Agent briefed on the cycle dates'],
+  CARRIER_LOST: ['Claim filed with the carrier', 'Replacement shipped; claim filed'],
+  CARRIER_DAMAGED: ['Damage claim filed with the carrier', 'Packaging changed to a padded mailer'],
+  CUSTOMS: ['Documents sent to customs'],
+  CUSTOMER_CHOICE: ['Cancellation reason reviewed', 'Win-back offer sent'],
+};
 /** Helpdesk of each market. */
 const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYS' };
 const CHANNELS: Record<MarketCode, [Channel, number][]> = {
@@ -68,6 +89,7 @@ export const RATES = {
   wrongItemOnDelivery: 0.006,
   inquiriesPerActiveCustomer: 0.004, // per day, contacts with no problem behind them
   reopen: 0.08,
+  incidentLeftOpen: 0.15, // problems the owner never gets to within their life: the backlog
 };
 
 export interface DayReport {
@@ -155,6 +177,7 @@ export class SimulatorService {
     await this.carriers(seed, today, r);
     await this.contacts(seed, today, r);
     await this.restock(seed, day, today, r);
+    await this.advanceIncidents(seed, today);
     this.logger.log(`day ${day} ${r.date}: ${JSON.stringify(r)}`);
     return r;
   }
@@ -500,6 +523,45 @@ export class SimulatorService {
           status: step.status,
           sourceUpdatedAt: step.at,
         });
+      }
+    }
+  }
+
+  /**
+   * Each recent open problem gets a deterministic plan (keyed by its creation order): the owner
+   * picks it up after some hours and resolves it some days later, or never within its life.
+   * Steps due by the end of today are applied, so queues hold real recent work and resolution
+   * times look like an operation's.
+   */
+  private async advanceIncidents(seed: number, today: Date) {
+    const endOfDay = addDays(today, 1);
+    const open = await this.prisma.incident.findMany({
+      where: { status: { not: 'RESOLVED' }, at: { gte: addDays(today, -INCIDENT_LIFE_DAYS), lt: endOfDay } },
+      orderBy: { seq: 'asc' },
+    });
+    for (const inc of open) {
+      const rnd = streamFor(seed, `incident:${inc.seq}`);
+      const startAt = new Date(inc.at.getTime() + hoursMs(4 + rnd() * 92));
+      const never = rnd() < RATES.incidentLeftOpen;
+      const untouched = never && rnd() < 0.5; // part of the backlog nobody has picked up
+      const resolveAt = new Date(startAt.getTime() + hoursMs(12 + rnd() * 24 * 6));
+      const notes = RESOLUTION_NOTES[inc.causeCode] ?? ['Root cause reviewed and handled'];
+      const note = notes[Math.floor(rnd() * notes.length)];
+      const team = `${inc.ownerSector.charAt(0)}${inc.ownerSector.slice(1).toLowerCase()} team (simulated)`;
+
+      if (inc.status === 'OPEN' && !untouched && startAt < endOfDay) {
+        await this.prisma.$transaction([
+          this.prisma.incident.update({ where: { id: inc.id }, data: { status: 'IN_PROGRESS' } }),
+          this.prisma.incidentAction.create({ data: { incidentId: inc.id, kind: 'START', actorName: team, at: startAt } }),
+        ]);
+      }
+      // A blocked shipment or a backorder closes when the domain fixes it (address, restock).
+      const closedByDomain = inc.kind === 'FULFILLMENT_BLOCKED' || inc.kind === 'OVERSELL';
+      if (!never && !closedByDomain && resolveAt < endOfDay) {
+        await this.prisma.$transaction([
+          this.prisma.incident.update({ where: { id: inc.id }, data: { status: 'RESOLVED', resolvedAt: resolveAt } }),
+          this.prisma.incidentAction.create({ data: { incidentId: inc.id, kind: 'RESOLVE', note, actorName: team, at: resolveAt } }),
+        ]);
       }
     }
   }

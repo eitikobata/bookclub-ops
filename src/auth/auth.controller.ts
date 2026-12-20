@@ -20,8 +20,8 @@ export class AuthController {
 
   @Post('persona')
   @HttpCode(200)
-  enterPersona(@Body() body: { id?: string }) {
-    return this.auth.enterPersona(body?.id ?? '');
+  enterPersona(@Body() body: { id?: string; sandbox?: string }) {
+    return this.auth.enterPersona(body?.id ?? '', body?.sandbox);
   }
 
   @Post('logout')

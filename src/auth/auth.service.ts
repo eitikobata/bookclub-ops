@@ -5,6 +5,9 @@ import { personasEnabled } from '../demo/personas.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { hashPassword, passwordProblem, temporaryPassword, verifyPassword } from './password.ts';
 
+/** A demo visitor's sandbox key, as the browser sends it back. */
+export const SANDBOX_KEY = /^[A-Za-z0-9_-]{16,64}$/;
+
 /** A work shift: sessions do not outlive the working day. */
 export const SESSION_HOURS = 12;
 /** After this many wrong passwords in a row the account is locked for LOCK_MINUTES. */
@@ -85,22 +88,28 @@ export class AuthService {
     return users.map((u) => ({ id: u.id, name: u.name, role: u.role, sector: u.sector, markets: u.markets }));
   }
 
-  async enterPersona(id: string, now = new Date()) {
+  /**
+   * Every persona session works in a sandbox: what the visitor does is kept apart from the demo
+   * data. The browser keeps the key, so switching persona keeps the visitor's own changes
+   * (Registration fixes an address, then Logistics sees it fixed). An invalid key gets a new one.
+   */
+  async enterPersona(id: string, sandbox?: unknown, now = new Date()) {
     if (!personasEnabled()) throw new NotFoundException();
     const user = typeof id === 'string' ? await this.prisma.user.findUnique({ where: { id } }) : null;
     if (!user || !user.isPersona || !user.active || user.role === 'ADMIN') throw new NotFoundException('unknown persona');
-    return this.openSession(user, now);
+    const key = typeof sandbox === 'string' && SANDBOX_KEY.test(sandbox) ? sandbox : randomBytes(18).toString('base64url');
+    return this.openSession(user, now, key);
   }
 
-  private async openSession(user: User, now: Date) {
+  private async openSession(user: User, now: Date, sandbox: string | null = null) {
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(now.getTime() + SESSION_HOURS * 3600_000);
-    await this.prisma.session.create({ data: { userId: user.id, tokenHash: tokenHash(token), expiresAt } });
-    return { token, expiresAt, user: toPublic(user) };
+    await this.prisma.session.create({ data: { userId: user.id, tokenHash: tokenHash(token), expiresAt, sandbox } });
+    return { token, expiresAt, user: toPublic(user), sandbox };
   }
 
   /** The user behind a token, or null if the session is unknown, revoked, expired or the user inactive. */
-  async authenticate(token: string, now = new Date()): Promise<{ user: User; sessionId: string } | null> {
+  async authenticate(token: string, now = new Date()): Promise<{ user: User; sessionId: string; sandbox: string | null } | null> {
     if (!token) return null;
     const session = await this.prisma.session.findUnique({ where: { tokenHash: tokenHash(token) }, include: { user: true } });
     if (!session || session.revokedAt || session.expiresAt <= now || !session.user.active) return null;
@@ -108,7 +117,7 @@ export class AuthService {
     if (!session.lastSeenAt || now.getTime() - session.lastSeenAt.getTime() > 60_000) {
       await this.prisma.session.update({ where: { id: session.id }, data: { lastSeenAt: now } });
     }
-    return { user: session.user, sessionId: session.id };
+    return { user: session.user, sessionId: session.id, sandbox: session.sandbox };
   }
 
   async logout(sessionId: string) {

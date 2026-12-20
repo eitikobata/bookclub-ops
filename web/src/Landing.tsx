@@ -1,10 +1,10 @@
 import { type FormEvent, useState } from 'react';
-import { api, type Me, type Persona, session } from './api';
+import { api, type Me, type Persona, sandbox, session } from './api';
 import { personaScope } from './labels';
 import { useApi } from './useApi';
 import { ThemeToggle } from './theme';
 
-type Entered = { token: string; user: Me };
+type Entered = { token: string; user: Me; sandbox?: string | null };
 
 /**
  * The demo lets a visitor pick a point of view; the real deployment asks for a password.
@@ -14,6 +14,7 @@ export function Landing({ onEnter }: { onEnter: (user: Me) => void }) {
   const personas = useApi<Persona[]>('/auth/personas');
   const enter = (r: Entered) => {
     session.set(r.token);
+    sandbox.set(r.sandbox);
     onEnter(r.user);
   };
 
@@ -27,7 +28,7 @@ export function Landing({ onEnter }: { onEnter: (user: Me) => void }) {
           This is the operations console of a fictional book club company with subscribers in the US and Brazil. It records every operational
           problem twice: where it started and which team had to deal with it. Each team sees its own two lists.
         </p>
-        <p className="muted">The company runs on a simulated calendar, so the data moves like a real operation.</p>
+        {personas.data && <p className="muted">The company runs on a simulated calendar, so the data moves like a real operation. Anything you change here is kept for you only, for 24 hours.</p>}
       </section>
       {personas.loading ? null : personas.data ? <PersonaPicker personas={personas.data} onEnter={enter} /> : <SignIn onEnter={enter} />}
     </main>
@@ -37,7 +38,7 @@ export function Landing({ onEnter }: { onEnter: (user: Me) => void }) {
 function PersonaPicker({ personas, onEnter }: { personas: Persona[]; onEnter: (r: Entered) => void }) {
   const [error, setError] = useState<string>();
   const pick = (id: string) =>
-    api<Entered>('/auth/persona', { method: 'POST', body: JSON.stringify({ id }) })
+    api<Entered>('/auth/persona', { method: 'POST', body: JSON.stringify({ id, sandbox: sandbox.get() }) })
       .then(onEnter)
       .catch((e: Error) => setError(e.message));
   const order = (p: Persona) => (p.role === 'MANAGER' ? 0 : 1);
