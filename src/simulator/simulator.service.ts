@@ -58,7 +58,7 @@ const RESOLUTION_NOTES: Record<string, string[]> = {
 const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYS' };
 const CHANNELS: Record<MarketCode, [Channel, number][]> = {
   US: [['EMAIL', 0.6], ['CHAT', 0.4]],
-  BR: [['WHATSAPP', 0.6], ['EMAIL', 0.25], ['INSTAGRAM', 0.15]],
+  BR: [['CHAT', 0.6], ['EMAIL', 0.25], ['INSTAGRAM', 0.15]], // no WhatsApp: support runs on web chat and e-mail
 };
 /** What customers write about when nothing in particular went wrong. */
 const INQUIRY_REASONS: [ContactReason, number][] = [

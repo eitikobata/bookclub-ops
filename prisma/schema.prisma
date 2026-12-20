@@ -395,7 +395,6 @@ model Payment {
 enum Channel {
   EMAIL
   CHAT
-  WHATSAPP
   INSTAGRAM
   FACEBOOK
 }

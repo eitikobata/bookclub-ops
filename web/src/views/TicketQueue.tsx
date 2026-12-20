@@ -13,7 +13,7 @@ function slaLeft(t: Ticket, now: string) {
   return (new Date(t.openedAt).getTime() + SLA_HOURS * HOUR - new Date(now).getTime()) / HOUR;
 }
 
-const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };
+const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };
 
 /**
  * Open conversations, newest first, with what the system already knows about why the customer

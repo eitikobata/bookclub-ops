@@ -30,7 +30,6 @@ const STATUS: Record<number, TicketStatus | 'SPAM'> = {
 
 function channelFrom(category: ReamazeConversation['category']): Channel {
   const label = `${category?.slug ?? ''} ${category?.name ?? ''}`.toLowerCase();
-  if (label.includes('whatsapp')) return 'WHATSAPP';
   if (label.includes('instagram')) return 'INSTAGRAM';
   if (label.includes('facebook') || label.includes('messenger')) return 'FACEBOOK';
   if (label.includes('chat')) return 'CHAT';

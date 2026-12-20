@@ -338,7 +338,7 @@ describe('Airys webhook', () => {
     conversation: {
       id: 'c_100',
       status: 'open',
-      channel: 'whatsapp',
+      channel: 'chat',
       subject: null,
       tags: [] as string[],
       created_at: '2027-01-28T12:00:00.000Z',
@@ -384,11 +384,11 @@ describe('Airys webhook', () => {
 
     const ticket = await prisma.ticket.findFirstOrThrow({ where: { provider: 'AIRYS', externalId: 'c_100' }, include: { market: true } });
     expect(ticket).toMatchObject({
-      channel: 'WHATSAPP',
+      channel: 'CHAT',
       reason: 'DAMAGED',
       status: 'RESOLVED',
       causeCode: 'CARRIER_DAMAGED',
-      customerId: null, // a WhatsApp contact with only a phone is not matched to a customer
+      customerId: null, // a chat contact with only a phone is not matched to a customer
       firstResponseAt: at('2027-01-28T13:00:00Z'),
       resolvedAt: at('2027-01-29T10:00:00Z'),
     });

@@ -11,7 +11,7 @@ import type { TicketFacts } from '../../support/support.types.ts';
  *     "type": "conversation.updated",
  *     "conversation": {
  *       "id": "c_123", "status": "open" | "pending" | "resolved",
- *       "channel": "whatsapp" | "instagram" | "email" | "chat",
+ *       "channel": "chat" | "email" | "instagram" | "facebook",
  *       "subject": "...", "tags": ["wismo", "cause:batch_late"],
  *       "created_at": ISO-8601, "updated_at": ISO-8601,
  *       "first_response_at": ISO-8601 | null, "resolved_at": ISO-8601 | null,
@@ -36,7 +36,8 @@ export interface AirysPayload {
 }
 
 const STATUS: Record<string, TicketStatus> = { open: 'OPEN', pending: 'PENDING', resolved: 'RESOLVED' };
-const CHANNEL: Record<string, Channel> = { whatsapp: 'WHATSAPP', instagram: 'INSTAGRAM', email: 'EMAIL', chat: 'CHAT', facebook: 'FACEBOOK' };
+/** WhatsApp is not a channel we serve; anything unexpected is recorded as web chat. */
+const CHANNEL: Record<string, Channel> = { instagram: 'INSTAGRAM', email: 'EMAIL', chat: 'CHAT', facebook: 'FACEBOOK' };
 
 const date = (v: string | null | undefined) => (v ? new Date(v) : null);
 
@@ -60,7 +61,7 @@ export function airysToFacts(p: AirysPayload): TicketFacts {
     externalId: c.id,
     marketCode: 'BR',
     customer: { externalId: c.contact?.id ?? null, email: c.contact?.email ?? null, name: c.contact?.name ?? null },
-    channel: CHANNEL[(c.channel ?? '').toLowerCase()] ?? 'WHATSAPP',
+    channel: CHANNEL[(c.channel ?? '').toLowerCase()] ?? 'CHAT',
     reason: reasonFromTags(tags),
     status: STATUS[c.status],
     subject: c.subject ?? null,
