@@ -2,6 +2,11 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin/admin.controller.ts';
 import { AdminGuard } from './admin/admin.guard.ts';
+import { AuthController, UsersController } from './auth/auth.controller.ts';
+import { AuthService } from './auth/auth.service.ts';
+import { SessionGuard } from './auth/session.guard.ts';
+import { WorkspaceController } from './workspace/workspace.controller.ts';
+import { WorkspaceService } from './workspace/workspace.service.ts';
 import { BillingService } from './billing/billing.service.ts';
 import { EntitlementsService } from './entitlements/entitlements.service.ts';
 import { FULFILLMENT_QUEUE, FulfillmentProcessor, FulfillmentQueue } from './fulfillment/fulfillment.queue.ts';
@@ -29,7 +34,7 @@ import { SupportService } from './support/support.service.ts';
     }),
     BullModule.registerQueue({ name: FULFILLMENT_QUEUE }),
   ],
-  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AirysWebhookController, AdminController],
+  controllers: [RootController, HealthController, StripeWebhookController, ReamazeWebhookController, AirysWebhookController, AdminController, AuthController, UsersController, WorkspaceController],
   providers: [
     InventoryService,
     IncidentsService,
@@ -44,6 +49,9 @@ import { SupportService } from './support/support.service.ts';
     SimulatorService,
     MetricsService,
     AdminGuard,
+    AuthService,
+    SessionGuard,
+    WorkspaceService,
   ],
 })
 export class AppModule {}

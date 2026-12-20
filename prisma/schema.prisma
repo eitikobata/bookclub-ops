@@ -530,3 +530,51 @@ model SimulationState {
   day       Int      @default(0) // days already simulated
   updatedAt DateTime @updatedAt
 }
+
+// ───────────── Access ─────────────
+
+enum Role {
+  ADMIN // manages users; sees everything
+  MANAGER // sees every sector and the overview
+  STAFF // works in one sector and sees what that sector caused or received
+}
+
+/**
+ * A person using the system. `markets` limits record-level data (tickets, incidents) to some
+ * markets; empty means all. Security timestamps use real time, never the business clock.
+ */
+model User {
+  id                 String       @id @default(uuid())
+  email              String       @unique
+  name               String
+  role               Role
+  sector             Sector? // required for STAFF
+  markets            MarketCode[] @default([])
+  passwordHash       String
+  mustChangePassword Boolean      @default(true)
+  active             Boolean      @default(true)
+  isPersona          Boolean      @default(false) // demo-only role persona: entered from a picker, never with a password
+  failedLogins       Int          @default(0)
+  lockedUntil        DateTime?
+  createdAt          DateTime     @default(now())
+
+  sessions Session[]
+}
+
+/**
+ * Opaque session token, stored only as a SHA-256 hash. Unlike a JWT it can be revoked at once
+ * (logout, deactivation) because every request looks it up.
+ */
+model Session {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
