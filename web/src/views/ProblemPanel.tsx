@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { api, type ProblemAction, type ProblemDetail } from '../api';
 import { useConsole } from '../context';
-import { ACTION, amount, KIND, SECTOR, STATUS, when } from '../labels';
+import { ACTION, amount, COMMON_STEPS, KIND, SECTOR, STATUS, when } from '../labels';
 import { useApi } from '../useApi';
 import { AddressForm } from './AddressForm';
 
@@ -102,6 +102,15 @@ export function ProblemPanel({ id }: { id: string }) {
 
       {writing && (
         <form className="note-form" onSubmit={submit}>
+          {writing !== 'REOPEN' && (COMMON_STEPS[data.cause] ?? []).length > 0 && (
+            <div className="steps" role="group" aria-label="Common steps">
+              {COMMON_STEPS[data.cause].map((step) => (
+                <button key={step} type="button" className="chip" aria-pressed={note === step} onClick={() => setNote(step)}>
+                  {step}
+                </button>
+              ))}
+            </div>
+          )}
           <label>
             {NOTE_LABEL[writing]}
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={1000} required minLength={3} autoFocus />

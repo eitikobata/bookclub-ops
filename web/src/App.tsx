@@ -12,9 +12,11 @@ import { WorkQueue } from './views/WorkQueue';
 import { ProblemPanel } from './views/ProblemPanel';
 import { CustomerPanel } from './views/CustomerPanel';
 import { Customers } from './views/Customers';
+import { LogisticsBoard } from './views/LogisticsBoard';
+import { FinanceBoard } from './views/FinanceBoard';
 import { ThemeToggle } from './theme';
 
-type Tab = 'overview' | 'work' | 'sector' | 'queue' | 'customers';
+type Tab = 'overview' | 'work' | 'sector' | 'queue' | 'customers' | 'logistics' | 'finance';
 type Sheet = { type: 'problem' | 'customer'; id: string };
 
 export function App() {
@@ -44,11 +46,15 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         { id: 'work', label: 'Problems to fix' },
         { id: 'sector', label: 'Sectors' },
         { id: 'queue', label: 'Support queue' },
+        { id: 'logistics', label: 'Stock' },
+        { id: 'finance', label: 'Money at risk' },
         { id: 'customers', label: 'Customers' },
       ]
     : [
         { id: 'work', label: 'To fix' },
         ...(me.sector === 'SUPPORT' ? [{ id: 'queue' as Tab, label: 'Support queue' }] : []),
+        ...(me.sector === 'LOGISTICS' ? [{ id: 'logistics' as Tab, label: 'Stock and packages' }] : []),
+        ...(me.sector === 'FINANCE' ? [{ id: 'finance' as Tab, label: 'Money at risk' }] : []),
         { id: 'sector', label: `${SECTOR[me.sector!]} numbers` },
         { id: 'customers', label: 'Customers' },
       ];
@@ -129,6 +135,8 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         {tab === 'overview' && <Overview causes={causes} />}
         {tab === 'work' && <WorkQueue />}
         {tab === 'customers' && <Customers />}
+        {tab === 'logistics' && <LogisticsBoard />}
+        {tab === 'finance' && <FinanceBoard />}
         {tab === 'sector' &&
           (isManager ? (
             <>

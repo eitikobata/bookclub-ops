@@ -905,3 +905,20 @@ table.data.compact td {
     padding-right: 1rem;
   }
 }
+
+/* One-click common steps: they fill the note, which stays editable. */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.panel button.chip {
+  font-size: var(--step--1);
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+}
+
+.panel button.chip[aria-pressed='true'] {
+  border-color: var(--ink);
+}

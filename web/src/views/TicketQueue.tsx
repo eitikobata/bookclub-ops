@@ -3,6 +3,16 @@ import { age, REASON, SECTOR } from '../labels';
 import { useApi } from '../useApi';
 import { useConsole } from '../context';
 
+/** The promise to customers: a first answer within a day. */
+const SLA_HOURS = 24;
+const HOUR = 3600_000;
+
+/** Hours left before the first-answer promise is broken (negative: already broken), or null once answered. */
+function slaLeft(t: Ticket, now: string) {
+  if (t.status !== 'OPEN' || t.firstResponseAt) return null;
+  return (new Date(t.openedAt).getTime() + SLA_HOURS * HOUR - new Date(now).getTime()) / HOUR;
+}
+
 const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };
 
 /**
@@ -13,7 +23,7 @@ export function TicketQueue({ causes }: { causes: Map<string, Cause> }) {
   const { version, openCustomer } = useConsole();
   const tickets = useApi<Ticket[]>('/tickets', version);
   // The business date (the demo runs on a simulated calendar) comes with any period-bound view.
-  const today = useApi<IncidentView>('/incidents');
+  const today = useApi<IncidentView>('/incidents', version);
   if (tickets.error) return <p className="error">{tickets.error}</p>;
   if (!tickets.data || !today.data) return <p className="loading">Loading the queue…</p>;
 
@@ -24,7 +34,18 @@ export function TicketQueue({ causes }: { causes: Map<string, Cause> }) {
   const rows = (list: Ticket[]) =>
     list.map((t) => (
       <tr key={t.id}>
-        <td>{age(t.openedAt, now)}</td>
+        <td>
+          {age(t.openedAt, now)}
+          {(() => {
+            const left = slaLeft(t, now);
+            if (left === null) return null;
+            return left < 0 ? (
+              <span className="kind error-text">{Math.ceil(-left)} h past the 24 h promise</span>
+            ) : (
+              <span className="kind">{Math.floor(left)} h left to answer</span>
+            );
+          })()}
+        </td>
         <td>{t.market}</td>
         <td>{CHANNEL[t.channel] ?? t.channel}</td>
         <td>{REASON[t.reason] ?? t.reason}</td>
@@ -79,6 +100,10 @@ export function TicketQueue({ causes }: { causes: Map<string, Cause> }) {
           {waiting.length ? `${waiting.length} ${waiting.length === 1 ? 'conversation needs' : 'conversations need'} an answer.` : 'Nobody is waiting for an answer.'}
         </h1>
         <p className="sub">
+          {(() => {
+            const late = waiting.filter((t) => (slaLeft(t, now) ?? 0) < 0).length;
+            return late ? `${late} already past the 24-hour promise. ` : '';
+          })()}
           {withCustomer.length} more {withCustomer.length === 1 ? 'is' : 'are'} waiting on the customer.
         </p>
       </header>
