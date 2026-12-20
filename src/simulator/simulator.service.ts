@@ -48,6 +48,11 @@ const RESOLUTION_NOTES: Record<string, string[]> = {
   CARRIER_DAMAGED: ['Damage claim filed with the carrier', 'Packaging changed to a padded mailer'],
   CUSTOMS: ['Documents sent to customs'],
   CUSTOMER_CHOICE: ['Cancellation reason reviewed', 'Win-back offer sent'],
+  CANCEL_PRICE: ['Win-back offer with a discount sent', 'Price feedback added to the plan review'],
+  CANCEL_CURATION: ['Curation feedback shared with the editors', 'Win-back offer sent'],
+  CANCEL_BACKLOG: ['Offered the every-other-month plan', 'Pause option suggested'],
+  CANCEL_DELIVERY: ['Delivery history reviewed with logistics', 'Apology and win-back offer sent'],
+  CANCEL_LIFE_EVENT: ['Kind note sent; no follow-up'],
 };
 /** Helpdesk of each market. */
 const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYS' };
@@ -279,7 +284,8 @@ export class SimulatorService {
 
       const roll = rnd();
       if (roll < RATES.monthlyCancel) {
-        await this.billing.recordCancellation({ provider: sub.provider!, subscriptionExternalId: sub.externalId!, canceledAt: today, causeCode: 'CUSTOMER_CHOICE' });
+        const causeCode = await this.cancelReason(seed, sub.externalId!, sub.customerId, today);
+        await this.billing.recordCancellation({ provider: sub.provider!, subscriptionExternalId: sub.externalId!, canceledAt: today, causeCode });
         r.cancellations++;
       } else if (roll < RATES.monthlyCancel + RATES.paymentFailure) {
         await this.billing.recordFailedInvoice(facts);
@@ -525,6 +531,26 @@ export class SimulatorService {
         });
       }
     }
+  }
+
+  /**
+   * Why a member leaves. Someone who had a package go wrong lately is far more likely to blame
+   * delivery: that link is what the console should make visible. Own stream, so the rest of the
+   * run does not change.
+   */
+  private async cancelReason(seed: number, subscriptionExternalId: string, customerId: string, today: Date) {
+    const rnd = streamFor(seed, `cancel:${subscriptionExternalId}`);
+    const hadDeliveryTrouble = await this.prisma.incident.count({
+      where: { customerId, kind: { in: ['RESHIP', 'LATE_DISPATCH', 'FULFILLMENT_BLOCKED'] }, at: { gte: addDays(today, -60) } },
+    });
+    if (hadDeliveryTrouble && rnd() < 0.6) return 'CANCEL_DELIVERY';
+    const roll = rnd();
+    if (roll < 0.25) return 'CANCEL_PRICE';
+    if (roll < 0.45) return 'CANCEL_BACKLOG';
+    if (roll < 0.6) return 'CANCEL_CURATION';
+    if (roll < 0.75) return 'CANCEL_LIFE_EVENT';
+    if (roll < 0.85) return 'CANCEL_DELIVERY';
+    return 'CUSTOMER_CHOICE';
   }
 
   /**

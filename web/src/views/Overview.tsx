@@ -41,6 +41,8 @@ export function Overview({ causes }: { causes: Map<string, Cause> }) {
         <FlowDiagram flows={incidents.data.flows} />
       </section>
 
+      <Trend from={incidents.data.period.from} current={incidents.data.byCause} />
+
       <section aria-labelledby="owners-title">
         <h2 id="owners-title">Who is fixing what</h2>
         <p className="sub">Problems from these 30 days, by the sector that has to act: the one that caused them, or the one they landed on when a third party did.</p>
@@ -133,5 +135,56 @@ export function Overview({ causes }: { causes: Map<string, Cause> }) {
         </table>
       </section>
     </article>
+  );
+}
+
+/** Cost by the sector where problems start, against the 30 days before: is it getting better? */
+function Trend({ from, current }: { from: string; current: IncidentView['byCause'] }) {
+  const { version } = useConsole();
+  const start = new Date(from);
+  const before = new Date(start.getTime() - 30 * 86_400_000);
+  const ymd = (d: Date) => d.toISOString().slice(0, 10);
+  const prev = useApi<IncidentView>(`/incidents?from=${ymd(before)}&to=${ymd(start)}`, version);
+  if (!prev.data) return null;
+
+  const bySector = (rows: IncidentView['byCause']) => {
+    const m = new Map<string, number>();
+    for (const r of rows) m.set(r.originSector, (m.get(r.originSector) ?? 0) + r.costUsdCents);
+    return m;
+  };
+  const now = bySector(current);
+  const then = bySector(prev.data.byCause);
+  const sectors = [...new Set([...now.keys(), ...then.keys()])].sort((a, b) => (now.get(b) ?? 0) - (now.get(a) ?? 0));
+  if (!then.size) return null;
+
+  return (
+    <section aria-labelledby="trend-title">
+      <h2 id="trend-title">Against the 30 days before</h2>
+      <table className="data">
+        <thead>
+          <tr>
+            <th scope="col">Where problems started</th>
+            <th scope="col">Cost now</th>
+            <th scope="col">Before</th>
+            <th scope="col">Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sectors.map((s) => {
+            const a = now.get(s) ?? 0;
+            const b = then.get(s) ?? 0;
+            const change = b ? Math.round(((a - b) / b) * 100) : null;
+            return (
+              <tr key={s}>
+                <th scope="row">{SECTOR[s as keyof typeof SECTOR] ?? s}</th>
+                <td>{usd(a)}</td>
+                <td>{usd(b)}</td>
+                <td className={change !== null && change > 0 ? 'mark-caused' : undefined}>{change === null ? 'new' : change === 0 ? 'same' : `${change > 0 ? '+' : ''}${change}%`}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }

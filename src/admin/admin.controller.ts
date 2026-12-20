@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, NotFoundException, Param, P
 import { ShipmentStatus } from '../generated/prisma/client.ts';
 import { FulfillmentQueue } from '../fulfillment/fulfillment.queue.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
+import { WeeklyReportService } from '../reports/weekly-report.service.ts';
 import { MetricsService } from '../metrics/metrics.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { SimulatorService, simulatorEnabled } from '../simulator/simulator.service.ts';
@@ -20,7 +21,14 @@ export class AdminController {
     private readonly fulfillment: FulfillmentService,
     private readonly simulator: SimulatorService,
     private readonly metrics: MetricsService,
+    private readonly report: WeeklyReportService,
   ) {}
+
+  /** The weekly report as text; ?send=true posts it to Slack when a webhook is configured. */
+  @Post('report/weekly')
+  weeklyReport(@Query('send') send?: string) {
+    return send === 'true' ? this.report.send() : this.report.build();
+  }
 
   /** Operational metrics for [from, to). Dates as YYYY-MM-DD; default: the 30 days before business today. */
   @Get('metrics')

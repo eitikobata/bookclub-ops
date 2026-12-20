@@ -4,6 +4,7 @@ import { useConsole } from '../context';
 import { ACTION, amount, COMMON_STEPS, KIND, SECTOR, STATUS, when } from '../labels';
 import { useApi } from '../useApi';
 import { AddressForm } from './AddressForm';
+import { AskForm } from './Handoffs';
 
 const VERB: Record<Exclude<ProblemAction, 'NOTE'>, string> = { START: 'Start working on it', RESOLVE: 'Resolve', REOPEN: 'Reopen' };
 const NOTE_LABEL: Record<ProblemAction, string> = {
@@ -126,6 +127,8 @@ export function ProblemPanel({ id }: { id: string }) {
         </form>
       )}
       {problem && <p className="error">{problem}</p>}
+
+      {data.status !== 'RESOLVED' && (data.can.act || data.can.note) && <AskForm incidentId={data.id} />}
 
       <section aria-labelledby="timeline-title">
         <h3 id="timeline-title">What happened since</h3>

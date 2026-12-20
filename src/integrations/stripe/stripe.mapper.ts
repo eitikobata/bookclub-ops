@@ -58,9 +58,21 @@ export function invoiceToFacts(invoice: Stripe.Invoice): InvoiceFacts {
   };
 }
 
+/**
+ * Stripe's cancellation survey (customer portal) mapped to our reasons. Hypothesis: the survey
+ * options a club would enable; anything else stays "without saying why".
+ */
+const FEEDBACK_CAUSE: Record<string, string> = {
+  too_expensive: 'CANCEL_PRICE',
+  low_quality: 'CANCEL_CURATION',
+  unused: 'CANCEL_BACKLOG',
+};
+
 export function subscriptionToCancellation(sub: Stripe.Subscription): CancellationFacts {
   const reason = sub.cancellation_details?.reason;
-  const causeCode = reason === 'payment_failed' || reason === 'payment_disputed' ? 'PAYMENT_FAILED' : 'CUSTOMER_CHOICE';
+  const feedback = sub.cancellation_details?.feedback;
+  const causeCode =
+    reason === 'payment_failed' || reason === 'payment_disputed' ? 'PAYMENT_FAILED' : ((feedback && FEEDBACK_CAUSE[feedback]) ?? 'CUSTOMER_CHOICE');
   const at = sub.ended_at ?? sub.canceled_at ?? Math.floor(Date.now() / 1000);
   return {
     provider: 'STRIPE',

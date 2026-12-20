@@ -204,3 +204,28 @@ export interface CustomerHit {
   email: string;
   market: Market;
 }
+
+export interface Handoff {
+  id: string;
+  market: Market;
+  fromSector: Sector | null;
+  toSector: Sector;
+  ask: string;
+  status: 'OPEN' | 'DONE' | 'DECLINED';
+  at: string;
+  dueAt: string;
+  late: boolean;
+  askedBy: string;
+  answer: string | null;
+  answeredBy: string | null;
+  answeredAt: string | null;
+  customer: { id: string; email: string; name: string } | null;
+  incident: { id: string; cause: string } | null;
+  yours: boolean;
+}
+export interface HandoffList {
+  now: string;
+  box: 'inbox' | 'sent';
+  sector: Sector | null;
+  items: Handoff[];
+}

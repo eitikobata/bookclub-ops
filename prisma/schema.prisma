@@ -30,6 +30,7 @@ model Market {
   cycles    Cycle[]
   incidents Incident[]
   tickets   Ticket[]
+  handoffs  Handoff[]
 }
 
 model Club {
@@ -57,6 +58,7 @@ model Customer {
   tickets       Ticket[]
   shipments     Shipment[]
   incidents     Incident[]
+  handoffs      Handoff[]
 
   @@unique([marketId, email])
 }
@@ -108,6 +110,7 @@ model Title {
   cycles       Cycle[]
   movements    InventoryMovement[]
   entitlements Entitlement[]
+  choices      CurationChoice[]
 }
 
 model Plan {
@@ -183,6 +186,7 @@ model Cycle {
   title        Title?        @relation(fields: [titleId], references: [id])
   entitlements Entitlement[]
   batches      Batch[]
+  choices      CurationChoice[]
 
   @@unique([clubId, marketId, number])
 }
@@ -506,6 +510,7 @@ model Incident {
   customer Customer?        @relation(fields: [customerId], references: [id])
   cause    Cause            @relation(fields: [causeCode], references: [code])
   actions  IncidentAction[]
+  handoffs Handoff[]
 
   @@index([marketId, at])
   @@index([originSector, at])
@@ -625,4 +630,61 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+// ───────────── Handoffs between sectors ─────────────
+
+enum HandoffStatus {
+  OPEN
+  DONE
+  DECLINED
+}
+
+/**
+ * One sector asking another to do something, with a deadline and a written answer: the
+ * replacement for "telefone sem fio" (asks lost in chat threads). fromSector null = management.
+ * Rows with a sandbox belong to one demo visitor and are visible only to them.
+ */
+model Handoff {
+  id             String        @id @default(uuid())
+  marketId       String
+  customerId     String?
+  incidentId     String?
+  fromSector     Sector?
+  toSector       Sector
+  ask            String
+  status         HandoffStatus @default(OPEN)
+  at             DateTime // business time the ask was made
+  dueAt          DateTime
+  askedById      String?
+  askedByName    String
+  answer         String?
+  answeredByName String?
+  answeredAt     DateTime?
+  sandbox        String?
+  createdAt      DateTime      @default(now())
+
+  market   Market    @relation(fields: [marketId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+  incident Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@index([toSector, status])
+  @@index([customerId])
+  @@index([sandbox, createdAt])
+}
+
+/** A demo visitor's title pick for a cycle: kept apart, like their other demo changes. Live picks write Cycle.titleId. */
+model CurationChoice {
+  id         String   @id @default(uuid())
+  cycleId    String
+  titleId    String
+  sandbox    String
+  chosenBy   String
+  createdAt  DateTime @default(now())
+
+  cycle Cycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  title Title @relation(fields: [titleId], references: [id])
+
+  @@unique([cycleId, sandbox])
+  @@index([sandbox, createdAt])
 }

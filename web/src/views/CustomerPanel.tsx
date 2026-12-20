@@ -4,6 +4,8 @@ import { useConsole } from '../context';
 import { amount, day, KIND, REASON, SECTOR, STATUS } from '../labels';
 import { useApi } from '../useApi';
 import { AddressForm } from './AddressForm';
+import { AskForm, AskList } from './Handoffs';
+import { MemberPreview } from './MemberPreview';
 
 const WORD: Record<string, string> = {
   ACTIVE: 'Active',
@@ -37,6 +39,7 @@ export function CustomerPanel({ id }: { id: string }) {
   const { version, changed, openProblem } = useConsole();
   const { data, error } = useApi<CustomerCard>(`/customers/${id}`, version);
   const [editing, setEditing] = useState(false);
+  const [asMember, setAsMember] = useState(false);
 
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="loading">Loading…</p>;
@@ -54,7 +57,19 @@ export function CustomerPanel({ id }: { id: string }) {
         <h2>{data.name}</h2>
         <p className="sub">{data.email}</p>
         <p>{open.length ? `${open.length} open ${open.length === 1 ? 'problem' : 'problems'}.` : 'No open problems.'}</p>
+        <div className="actions">
+          <button type="button" aria-pressed={asMember} onClick={() => setAsMember(!asMember)}>
+            {asMember ? 'Back to the team view' : 'See what the member sees'}
+          </button>
+          {!asMember && <AskForm customerId={data.id} />}
+        </div>
       </header>
+
+      {asMember ? (
+        <MemberPreview card={data} />
+      ) : (
+      <>
+      <AskList box="inbox" customerId={data.id} title="Asks about this customer" />
 
       {open.length > 0 && (
         <section aria-labelledby="c-open">
@@ -207,6 +222,8 @@ export function CustomerPanel({ id }: { id: string }) {
               ))}
           </ul>
         </section>
+      )}
+      </>
       )}
     </article>
   );

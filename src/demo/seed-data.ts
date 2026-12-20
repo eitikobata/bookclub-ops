@@ -12,7 +12,13 @@ export const CAUSES: { code: string; originSector: Sector; description: string }
   { code: 'CUSTOMS', originSector: 'EXTERNAL', description: 'Held at customs' },
   { code: 'CARRIER_LOST', originSector: 'EXTERNAL', description: 'Lost by the carrier' },
   { code: 'CARRIER_DAMAGED', originSector: 'EXTERNAL', description: 'Damaged in transit by the carrier' },
-  { code: 'CUSTOMER_CHOICE', originSector: 'EXTERNAL', description: 'Customer decision, no internal failure' },
+  { code: 'CUSTOMER_CHOICE', originSector: 'EXTERNAL', description: 'Canceled without saying why' },
+  // Why members leave, as they say it. Only some of it is something a team can act on.
+  { code: 'CANCEL_PRICE', originSector: 'COMMERCIAL', description: 'Canceled: too expensive' },
+  { code: 'CANCEL_CURATION', originSector: 'COMMERCIAL', description: 'Canceled: did not like the book picks' },
+  { code: 'CANCEL_BACKLOG', originSector: 'COMMERCIAL', description: 'Canceled: books piling up unread' },
+  { code: 'CANCEL_DELIVERY', originSector: 'LOGISTICS', description: 'Canceled: deliveries late or unreliable' },
+  { code: 'CANCEL_LIFE_EVENT', originSector: 'EXTERNAL', description: 'Canceled: personal circumstances' },
 ];
 
 /** Fictional company: 2 markets, 3 clubs, plans, cycles, stock and the cause catalog. Idempotent. */

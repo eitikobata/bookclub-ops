@@ -3,6 +3,7 @@ import type { Problem, Sector, WorkQueue as Queue } from '../api';
 import { useConsole } from '../context';
 import { age, amount, KIND, SECTOR, STATUS } from '../labels';
 import { useApi } from '../useApi';
+import { AskList } from './Handoffs';
 
 const SECTORS: Sector[] = ['REGISTRATION', 'LOGISTICS', 'FINANCE', 'COMMERCIAL', 'SUPPORT'];
 
@@ -38,6 +39,9 @@ export function WorkQueue() {
           {me.isPersona && ' In this demo your changes are kept for you only, for 24 hours.'}
         </p>
       </header>
+
+      <AskList box="inbox" title={manager ? 'Asks between teams' : `Asked of ${whose.toLowerCase()}`} />
+      {!manager && <AskList box="sent" title={`Asked by ${whose.toLowerCase()}`} />}
 
       <div className="toolbar">
         <div className="segmented" role="group" aria-label="Show">
