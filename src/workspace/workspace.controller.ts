@@ -14,6 +14,12 @@ export class WorkspaceController {
     private readonly metrics: MetricsService,
   ) {}
 
+  /** The cause catalog, so screens show plain descriptions instead of codes. */
+  @Get('causes')
+  causes() {
+    return this.workspace.causes();
+  }
+
   /** The whole picture: management only. */
   @Get('metrics')
   @Roles('ADMIN', 'MANAGER')

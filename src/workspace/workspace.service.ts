@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, Sector, TicketStatus } from '../generated/prisma/client.ts';
 import { DAY } from '../common/dates.ts';
-import { MetricsService } from '../metrics/metrics.service.ts';
+import { fxToUsd, MetricsService } from '../metrics/metrics.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import type { Scope } from '../auth/session.guard.ts';
 
@@ -41,14 +41,25 @@ export class WorkspaceService {
       return r.originSector === sector ? 'ORIGINATED' : 'SURFACED';
     };
 
-    const byCause = new Map<string, { cause: string; relation: Relation | null; originSector: Sector; count: number; costCents: Record<string, number> }>();
+    const usd = (r: { costCents: number; currency: string }) => Math.round(r.costCents * fxToUsd(r.currency));
+
+    const byCause = new Map<string, { cause: string; relation: Relation | null; originSector: Sector; count: number; costCents: Record<string, number>; costUsdCents: number }>();
+    // Where problems start and where they land, as pairs: the data behind the flow diagram.
+    const flows = new Map<string, { from: Sector; to: Sector; count: number; costUsdCents: number }>();
     for (const r of rows) {
       const rel = relation(r);
       const key = `${r.causeCode}|${rel}`;
-      const acc = byCause.get(key) ?? { cause: r.causeCode, relation: rel, originSector: r.originSector, count: 0, costCents: {} };
+      const acc = byCause.get(key) ?? { cause: r.causeCode, relation: rel, originSector: r.originSector, count: 0, costCents: {}, costUsdCents: 0 };
       acc.count++;
       acc.costCents[r.currency] = (acc.costCents[r.currency] ?? 0) + r.costCents;
+      acc.costUsdCents += usd(r);
       byCause.set(key, acc);
+
+      const fkey = `${r.originSector}>${r.surfacedIn}`;
+      const flow = flows.get(fkey) ?? { from: r.originSector, to: r.surfacedIn, count: 0, costUsdCents: 0 };
+      flow.count++;
+      flow.costUsdCents += usd(r);
+      flows.set(fkey, flow);
     }
 
     return {
@@ -56,6 +67,7 @@ export class WorkspaceService {
       period: { from: from.toISOString(), to: to.toISOString() },
       total: rows.length,
       byCause: [...byCause.values()].sort((a, b) => b.count - a.count || a.cause.localeCompare(b.cause)),
+      flows: [...flows.values()].sort((a, b) => b.costUsdCents - a.costUsdCents || a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
       recent: rows.slice(0, 50).map((r) => ({
         id: r.id,
         at: r.at,
@@ -70,6 +82,10 @@ export class WorkspaceService {
         refId: r.refId,
       })),
     };
+  }
+
+  causes() {
+    return this.prisma.cause.findMany({ orderBy: { code: 'asc' }, select: { code: true, description: true, originSector: true } });
   }
 
   /** The support queue: unresolved first by default, newest first, with what we know of the cause. */

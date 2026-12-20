@@ -227,6 +227,25 @@ describe('what each person sees', () => {
     const finance = await (await call(`/incidents?${JAN}&sector=FINANCE`, token)).json();
     expect(finance.byCause).toEqual([expect.objectContaining({ cause: 'PAYMENT_FAILED', relation: 'BOTH', count: 1 })]);
     expect((await call(`/incidents?${JAN}&sector=NOPE`, token)).status).toBe(400);
+
+    // Origin -> where it landed, costed in USD (BRL at the demo rate), for the flow diagram.
+    const all = await (await call(`/incidents?${JAN}`, token)).json();
+    const rate = Number(process.env.FX_BRL_USD ?? 0.18);
+    expect(all.flows).toEqual(
+      expect.arrayContaining([
+        { from: 'LOGISTICS', to: 'SUPPORT', count: 2, costUsdCents: 100 + Math.round(100 * rate) },
+        { from: 'EXTERNAL', to: 'LOGISTICS', count: 1, costUsdCents: Math.round(100 * rate) },
+        { from: 'FINANCE', to: 'FINANCE', count: 1, costUsdCents: Math.round(100 * rate) },
+      ]),
+    );
+    expect(all.flows).toHaveLength(3);
+  });
+
+  it('every signed-in user can read the cause catalog', async () => {
+    const { token } = await user('cat@example.com', 'STAFF', 'FINANCE');
+    expect((await call('/causes')).status).toBe(401);
+    const causes = await (await call('/causes', token)).json();
+    expect(causes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'CARRIER_LOST', originSector: 'EXTERNAL', description: expect.any(String) })]));
   });
 
   it('only management opens the overview', async () => {

@@ -8,3 +8,5 @@ src/generated
 test
 *.log
 .notes
+**/node_modules
+web/dist

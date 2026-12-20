@@ -227,8 +227,14 @@ describe('Stripe webhook', () => {
 
 describe('root endpoint', () => {
   it('describes the API', async () => {
-    const res = await fetch(`${baseUrl}/`);
+    const res = await fetch(`${baseUrl}/`, { headers: { accept: 'application/json' } });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ name: 'bookclub-ops' });
+  });
+
+  it('sends a browser to the console', async () => {
+    const res = await fetch(`${baseUrl}/`, { headers: { accept: 'text/html,application/xhtml+xml' }, redirect: 'manual' });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/app/');
   });
 });

@@ -119,13 +119,18 @@ describe('simulated operation: 75 days, seed 7', () => {
     expect(rows.filter((r) => r.problem)).toEqual([]);
   });
 
-  it('every ticket was answered before it was resolved', async () => {
-    const bad = await prisma.ticket.count({
-      where: { OR: [{ firstResponseAt: null }, { resolvedAt: null }, { status: { not: 'RESOLVED' } }] },
-    });
+  it('tickets live over several days: old ones are resolved, recent ones fill the support queue', async () => {
+    const state = await prisma.simulationState.findUniqueOrThrow({ where: { id: 1 } });
+    const today = new Date(state.startDate.getTime() + state.day * 24 * 3600 * 1000);
+    const old = new Date(today.getTime() - 10 * 24 * 3600 * 1000);
+
+    expect(await prisma.ticket.count({ where: { openedAt: { lt: old }, status: { not: 'RESOLVED' } } })).toBe(0);
+    expect(await prisma.ticket.count({ where: { status: { not: 'RESOLVED' } } })).toBeGreaterThan(0);
+
     const order = await prisma.$queryRaw<{ n: bigint }[]>`
-      SELECT COUNT(*) AS n FROM "Ticket" WHERE NOT ("openedAt" <= "firstResponseAt" AND "firstResponseAt" <= "resolvedAt")`;
-    expect(bad).toBe(0);
+      SELECT COUNT(*) AS n FROM "Ticket"
+      WHERE "firstResponseAt" < "openedAt" OR "resolvedAt" < "firstResponseAt"
+         OR (status = 'RESOLVED' AND ("firstResponseAt" IS NULL OR "resolvedAt" IS NULL))`;
     expect(Number(order[0].n)).toBe(0);
   });
 

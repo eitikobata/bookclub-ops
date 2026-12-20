@@ -5,3 +5,4 @@ src/generated
 
 # Private working notes (handoff docs), never committed
 .notes/
+*.tsbuildinfo

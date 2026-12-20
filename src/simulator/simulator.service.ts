@@ -26,6 +26,8 @@ const SIM_PREFIX = 'sim_';
 
 /** Billing provider of each market in the demo company. */
 const PROVIDER: Record<MarketCode, Provider> = { US: 'STRIPE', BR: 'GURU' };
+/** Longest a simulated ticket lives (answer + resolution + a reopen), with margin. */
+const TICKET_LIFE_DAYS = 10;
 /** Helpdesk of each market. */
 const HELPDESK: Record<MarketCode, Provider> = { US: 'REAMAZE', BR: 'AIRYS' };
 const CHANNELS: Record<MarketCode, [Channel, number][]> = {
@@ -428,35 +430,77 @@ export class SimulatorService {
 
     // Sorted, so the run does not depend on query order.
     for (const [id, w] of [...wants.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-      await this.ticketLifecycle(seed, today, id, w);
+      const externalId = `${SIM_PREFIX}tk_${today.toISOString().slice(0, 10)}_${id}`.toLowerCase();
+      const plan = this.ticketPlan(seed, externalId, today, w.market);
+      await this.support.recordTicket({
+        provider: HELPDESK[w.market],
+        externalId,
+        marketCode: w.market,
+        customer: { externalId: `${SIM_PREFIX}hd_${w.email}`, email: w.email, name: null },
+        channel: plan.channel,
+        reason: w.reason,
+        openedAt: plan.openedAt,
+        status: 'OPEN',
+        sourceUpdatedAt: plan.openedAt,
+      });
       r.tickets++;
     }
+    await this.advanceTickets(seed, today);
   }
 
-  /** Opened during the day, answered within hours, resolved within a day or two, sometimes reopened. */
-  private async ticketLifecycle(seed: number, today: Date, id: string, w: { email: string; market: MarketCode; reason: ContactReason }) {
-    const rnd = streamFor(seed, `ticket:${id}:${today.toISOString()}`);
+  /**
+   * A ticket's whole life, derived from its id: opened during the day, answered within hours,
+   * resolved within a few days (waiting on the customer), sometimes reopened. Deterministic,
+   * so it can be recomputed every simulated day instead of being stored.
+   */
+  private ticketPlan(seed: number, externalId: string, openDay: Date, market: MarketCode) {
+    const rnd = streamFor(seed, `ticket:${externalId}`);
     const hours = (h: number) => h * 3600 * 1000;
-    const openedAt = new Date(today.getTime() + hours(8 + Math.floor(rnd() * 12)));
-    const respondedAt = new Date(openedAt.getTime() + hours(0.5 + rnd() * (w.market === 'US' ? 20 : 30)));
-    const resolvedAt = new Date(respondedAt.getTime() + hours(rnd() * 36));
-
-    const base = {
-      provider: HELPDESK[w.market],
-      externalId: `${SIM_PREFIX}tk_${today.toISOString().slice(0, 10)}_${id}`.toLowerCase(),
-      marketCode: w.market,
-      customer: { externalId: `${SIM_PREFIX}hd_${w.email}`, email: w.email, name: null },
-      channel: pick(rnd, CHANNELS[w.market]),
-      reason: w.reason,
-      openedAt,
-    };
-    await this.support.recordTicket({ ...base, status: 'OPEN', sourceUpdatedAt: openedAt });
-    await this.support.recordTicket({ ...base, status: 'RESOLVED', respondedAt, resolvedAt, sourceUpdatedAt: resolvedAt });
+    const openedAt = new Date(openDay.getTime() + hours(8 + Math.floor(rnd() * 12)));
+    const channel = pick(rnd, CHANNELS[market]);
+    const respondedAt = new Date(openedAt.getTime() + hours(0.5 + rnd() * (market === 'US' ? 20 : 30)));
+    const resolvedAt = new Date(respondedAt.getTime() + hours(4 + rnd() * 68));
+    const snapshots: { status: 'OPEN' | 'PENDING' | 'RESOLVED'; at: Date }[] = [
+      { status: 'OPEN', at: openedAt },
+      { status: 'PENDING', at: respondedAt },
+      { status: 'RESOLVED', at: resolvedAt },
+    ];
     if (rnd() < RATES.reopen) {
       const reopenedAt = new Date(resolvedAt.getTime() + hours(6 + rnd() * 24));
-      const closedAgain = new Date(reopenedAt.getTime() + hours(2 + rnd() * 22));
-      await this.support.recordTicket({ ...base, status: 'OPEN', sourceUpdatedAt: reopenedAt });
-      await this.support.recordTicket({ ...base, status: 'RESOLVED', resolvedAt: closedAgain, sourceUpdatedAt: closedAgain });
+      snapshots.push({ status: 'OPEN', at: reopenedAt }, { status: 'RESOLVED', at: new Date(reopenedAt.getTime() + hours(2 + rnd() * 22)) });
+    }
+    return { openedAt, channel, snapshots };
+  }
+
+  /**
+   * Applies, for recent simulated tickets, every step of their plan that has happened by the
+   * end of today. Steps already applied are older snapshots, which the support service ignores,
+   * so this is safe to run every day. The support queue therefore holds real open tickets.
+   */
+  private async advanceTickets(seed: number, today: Date) {
+    const endOfDay = addDays(today, 1);
+    const tickets = await this.prisma.ticket.findMany({
+      where: { externalId: { startsWith: `${SIM_PREFIX}tk_` }, openedAt: { gte: addDays(today, -TICKET_LIFE_DAYS) } },
+      include: { market: true, customer: true },
+      orderBy: { externalId: 'asc' },
+    });
+    for (const t of tickets) {
+      const openDay = new Date(`${t.externalId.slice(`${SIM_PREFIX}tk_`.length, `${SIM_PREFIX}tk_`.length + 10)}T00:00:00Z`);
+      const plan = this.ticketPlan(seed, t.externalId, openDay, t.market.code);
+      for (const step of plan.snapshots) {
+        if (step.at >= endOfDay || step.at <= t.sourceUpdatedAt) continue;
+        await this.support.recordTicket({
+          provider: t.provider,
+          externalId: t.externalId,
+          marketCode: t.market.code,
+          customer: { externalId: null, email: t.customer?.email ?? null, name: null },
+          channel: t.channel,
+          reason: t.reason,
+          openedAt: t.openedAt,
+          status: step.status,
+          sourceUpdatedAt: step.at,
+        });
+      }
     }
   }
 
