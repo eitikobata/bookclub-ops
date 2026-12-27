@@ -134,6 +134,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         </div>
       </header>
 
+      {me.isPersona && <Hint key={me.id} me={me} />}
       <main key={me.id}>
         {tab === 'overview' && <Overview causes={causes} />}
         {tab === 'work' && <WorkQueue />}
@@ -166,5 +167,53 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
       )}
     </div>
     </ConsoleContext.Provider>
+  );
+}
+
+/** What to try from each point of view. Dismissed per persona, remembered by the browser. */
+const HINTS: Record<string, string> = {
+  Management: 'Read the headline, then open “Problems to fix” and pick an owner. Every problem opens down to the customer it belongs to.',
+  'Support (US)': 'Open the Support queue, click a customer and use “Ask another team”. Switch to that team to answer the ask.',
+  'Support (BR)': 'Open the Support queue, click a customer and use “Ask another team”. Switch to that team to answer the ask.',
+  Logistics: 'Check “Stock and packages” for titles running out, then work the oldest problem in your list. Asks from other teams show at the top.',
+  Finance: 'Open a declined charge and resolve it with one of the common steps, then look at “Money at risk”.',
+  Commercial: 'In “Catalog and members”, pick a title for a cycle that has none, and see why members left.',
+  Registration: 'Open the address problem and fix the address: the held shipment is released and the problem closes.',
+};
+
+function Hint({ me }: { me: Me }) {
+  const key = `bookclub-ops.hint.${me.name}`;
+  const read = () => {
+    try {
+      return localStorage.getItem(key) === 'off';
+    } catch {
+      return false;
+    }
+  };
+  const [off, setOff] = useState(read);
+  const text = HINTS[me.name];
+  if (!text || off) return null;
+  return (
+    <div className="hint-wrap">
+      <aside className="hint" aria-label="Suggestion">
+        <p>
+          <strong>Try this:</strong> {text}
+        </p>
+        <button
+          type="button"
+          className="quiet"
+          onClick={() => {
+            try {
+              localStorage.setItem(key, 'off');
+            } catch {
+              // storage blocked: the hint comes back next time
+            }
+            setOff(true);
+          }}
+        >
+          Got it
+        </button>
+      </aside>
+    </div>
   );
 }

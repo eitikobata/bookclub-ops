@@ -24,6 +24,29 @@ Subscription businesses often run on disconnected tools: one for billing, one fo
 - **Idempotent integrations.** Every webhook goes through one entry point guarded by a unique constraint.
 - **Root-cause incidents.** Every operational cost (oversell, refund, reship, ticket, cancellation) is tagged with where it *surfaced* and where it *originated*. Reports show which sector generates cost, not which one receives complaints.
 
+## Try it
+
+Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view). Anything you change there is kept for you only, for 24 hours, so the next visitor finds the demo as it was.
+
+![Choosing a point of view, with three stories to try](docs/screens/landing.png)
+
+Three stories, about two minutes each:
+
+1. **A package never arrived.** As *Support (US)*, open the Support queue, click the customer and ask Logistics, with a deadline. Switch to *Logistics*: the ask is at the top of their work list; answer it. Back as Support, the answer is on the customer's record.
+2. **An incomplete address is holding a shipment.** As *Registration*, open the problem and fix the address. The held shipment is released and every problem caused by that address closes. As *Management*, Registration now has nothing to fix.
+3. **Why are members leaving?** As *Commercial*, open "Catalog and members": reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.
+
+![Management: where problems start and where they land](docs/screens/overview.png)
+
+Each team opens on its own work list: what it has to fix, oldest first, and what other teams asked of it.
+
+![A sector's work list](docs/screens/work-list.png)
+![An ask from Support answered by Logistics](docs/screens/asks.png)
+
+Any customer card switches to what the member sees in their own area, so the team's answer always matches the member's page.
+
+![The member's view of the same customer](docs/screens/member-view.png)
+
 ## Environments
 
 The same image runs as two deployments with separate databases. **Demo** runs the simulator, which writes a fictional company's history on its own calendar. **Live** turns the simulator off (`SIMULATOR_ENABLED=false`), runs on the real calendar and receives real Stripe test-mode events. Keeping them apart stops simulated days from batching or shipping cycles that real customers are owed. When both share one Redis, `QUEUE_PREFIX` keeps their job queues apart.

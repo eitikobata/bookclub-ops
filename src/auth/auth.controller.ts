@@ -1,14 +1,21 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Ip, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { RateLimiter } from '../common/rate-limit.ts';
 import { AuthService, toPublic, UserInput } from './auth.service.ts';
 import { AllowTemporaryPassword, type AuthContext, CurrentAuth, Roles, SessionGuard } from './session.guard.ts';
 
+/** Per client address: generous for a person clicking around, tight for a script. */
+export const AUTH_LIMIT = { requests: 30, windowMs: 60_000 };
+
 @Controller('auth')
 export class AuthController {
+  private readonly limiter = new RateLimiter(AUTH_LIMIT.requests, AUTH_LIMIT.windowMs);
+
   constructor(private readonly auth: AuthService) {}
 
   @Post('login')
   @HttpCode(200)
-  login(@Body() body: { email?: string; password?: string }) {
+  login(@Ip() ip: string, @Body() body: { email?: string; password?: string }) {
+    this.limiter.hit(ip);
     return this.auth.login(body?.email ?? '', body?.password ?? '');
   }
 
@@ -20,7 +27,8 @@ export class AuthController {
 
   @Post('persona')
   @HttpCode(200)
-  enterPersona(@Body() body: { id?: string; sandbox?: string }) {
+  enterPersona(@Ip() ip: string, @Body() body: { id?: string; sandbox?: string }) {
+    this.limiter.hit(ip);
     return this.auth.enterPersona(body?.id ?? '', body?.sandbox);
   }
 

@@ -10,3 +10,4 @@ test
 .notes
 **/node_modules
 web/dist
+docs

@@ -29,9 +29,52 @@ export function Landing({ onEnter }: { onEnter: (user: Me) => void }) {
           problem twice: where it started and which team had to deal with it. Each team sees its own two lists.
         </p>
         {personas.data && <p className="muted">The company runs on a simulated calendar, so the data moves like a real operation. Anything you change here is kept for you only, for 24 hours.</p>}
+        {personas.data && <Tries personas={personas.data} onEnter={enter} />}
       </section>
       {personas.loading ? null : personas.data ? <PersonaPicker personas={personas.data} onEnter={enter} /> : <SignIn onEnter={enter} />}
     </main>
+  );
+}
+
+/** Three short stories that show the point of the system, each one starting in the right seat. */
+const TRIES = [
+  {
+    persona: 'Support (US)',
+    title: 'A package never arrived.',
+    steps: 'Open the Support queue, click the customer, and use “Ask another team” to ask Logistics. Then switch to Logistics: the ask is at the top of their list, with its deadline.',
+  },
+  {
+    persona: 'Registration',
+    title: 'An incomplete address is holding a shipment.',
+    steps: 'Open the problem and fix the address. The shipment is released and the problem closes; switch to Management and Registration has nothing left to fix.',
+  },
+  {
+    persona: 'Commercial',
+    title: 'Why are members leaving?',
+    steps: 'Open “Catalog and members”: reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.',
+  },
+];
+
+function Tries({ personas, onEnter }: { personas: Persona[]; onEnter: (r: Entered) => void }) {
+  const go = (name: string) => {
+    const p = personas.find((x) => x.name === name);
+    if (!p) return;
+    api<Entered>('/auth/persona', { method: 'POST', body: JSON.stringify({ id: p.id, sandbox: sandbox.get() }) }).then(onEnter);
+  };
+  return (
+    <section className="tries" aria-labelledby="tries-title">
+      <h2 id="tries-title">Three things to try</h2>
+      <ol>
+        {TRIES.map((t) => (
+          <li key={t.title}>
+            <button type="button" className="link" onClick={() => go(t.persona)}>
+              {t.title}
+            </button>{' '}
+            <span className="muted">As {t.persona}.</span> {t.steps}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

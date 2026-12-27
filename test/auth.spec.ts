@@ -332,3 +332,15 @@ describe('demo personas', () => {
     });
   });
 });
+
+describe('rate limit on sign-in', () => {
+  it('lets a person through and stops a script with 429', async () => {
+    const { RateLimiter } = await import('../src/common/rate-limit.ts');
+    const limiter = new RateLimiter(3, 60_000);
+    const t = 1_000_000;
+    for (let i = 0; i < 3; i++) limiter.hit('1.2.3.4', t);
+    expect(() => limiter.hit('1.2.3.4', t)).toThrow('too many attempts');
+    expect(() => limiter.hit('5.6.7.8', t)).not.toThrow(); // another client is not affected
+    expect(() => limiter.hit('1.2.3.4', t + 60_000)).not.toThrow(); // the window resets
+  });
+});

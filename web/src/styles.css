@@ -226,8 +226,9 @@ input {
   position: sticky;
   top: 0;
   z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
+  /* Who you are on the first row, where to go on the second: tabs never push the controls around. */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 0.5rem 2rem;
   padding: 0.75rem clamp(1rem, 4vw, 3rem);
@@ -236,8 +237,13 @@ input {
 }
 
 .bar nav {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   gap: 0.25rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
 }
 
 .bar nav button {
@@ -254,7 +260,7 @@ input {
 }
 
 .who {
-  margin-left: auto;
+  justify-self: end;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -968,4 +974,84 @@ ul.asks li {
 .member-alert {
   border-left: 3px solid var(--caused);
   padding-left: 0.75rem;
+}
+
+/* A one-line suggestion of what to try from this point of view. */
+.hint {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--landed);
+  background: var(--landed-wash);
+}
+
+.hint p {
+  margin: 0;
+  flex: 1;
+}
+
+.hint-wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 1.25rem clamp(1rem, 4vw, 3rem) 0;
+}
+
+.hint-wrap + main {
+  padding-top: 1.5rem;
+}
+
+/* Landing: ready-made stories to try. */
+.tries {
+  margin-top: 2rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.tries h2 {
+  font-size: var(--step-0);
+  margin: 0;
+}
+
+.tries ol {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.tries button.link {
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  .bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bar nav {
+    grid-row: auto;
+  }
+  .who {
+    justify-self: start;
+  }
+  /* The work list reads as a stack of cards on a phone: no sideways scrolling to find the status. */
+  table.data.work {
+    display: block;
+  }
+  table.data.work thead {
+    display: none;
+  }
+  table.data.work tbody,
+  table.data.work tr {
+    display: block;
+  }
+  table.data.work tr {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  table.data.work td {
+    display: block;
+    border: 0;
+    padding: 0.1rem 0;
+  }
 }
