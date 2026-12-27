@@ -12,6 +12,7 @@ type Entered = { token: string; user: Me; sandbox?: string | null };
  */
 export function Landing({ onEnter }: { onEnter: (user: Me) => void }) {
   const personas = useApi<Persona[]>('/auth/personas');
+  const [staff, setStaff] = useState(false); // demo: a team member signs in instead of picking a persona
   const enter = (r: Entered) => {
     session.set(r.token);
     sandbox.set(r.sandbox);
@@ -31,7 +32,28 @@ export function Landing({ onEnter }: { onEnter: (user: Me) => void }) {
         {personas.data && <p className="muted">The company runs on a simulated calendar, so the data moves like a real operation. Anything you change here is kept for you only, for 24 hours.</p>}
         {personas.data && <Tries personas={personas.data} onEnter={enter} />}
       </section>
-      {personas.loading ? null : personas.data ? <PersonaPicker personas={personas.data} onEnter={enter} /> : <SignIn onEnter={enter} />}
+      {personas.loading ? null : personas.data && !staff ? (
+        <div>
+          <PersonaPicker personas={personas.data} onEnter={enter} />
+          <p className="staff-link">
+            Work here?{' '}
+            <button type="button" className="link" onClick={() => setStaff(true)}>
+              Sign in with your account
+            </button>
+          </p>
+        </div>
+      ) : (
+        <div>
+          <SignIn onEnter={enter} />
+          {personas.data && (
+            <p className="staff-link">
+              <button type="button" className="link" onClick={() => setStaff(false)}>
+                Back to the demo points of view
+              </button>
+            </p>
+          )}
+        </div>
+      )}
     </main>
   );
 }
@@ -131,7 +153,7 @@ function SignIn({ onEnter }: { onEnter: (r: Entered) => void }) {
 }
 
 /** First sign-in with a temporary password. */
-export function ChangePassword({ onDone }: { onDone: () => void }) {
+export function ChangePassword({ onDone, embedded = false }: { onDone: () => void; embedded?: boolean }) {
   const [error, setError] = useState<string>();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -140,23 +162,29 @@ export function ChangePassword({ onDone }: { onDone: () => void }) {
       .then(onDone)
       .catch((err: Error) => setError(err.message));
   };
+  const form = (
+    <form className="register signin" onSubmit={submit}>
+      <h2>{embedded ? 'Change your password' : 'Choose your own password'}</h2>
+      <p className="muted">
+        {embedded ? 'Your other sessions are signed out.' : 'You signed in with a temporary password.'} Use at least 12 characters; a short sentence works well.
+      </p>
+      <label>
+        {embedded ? 'Current password' : 'Temporary password'}
+        <input name="current" type="password" autoComplete="current-password" required />
+      </label>
+      <label>
+        New password
+        <input name="next" type="password" autoComplete="new-password" minLength={12} required />
+      </label>
+      <button type="submit">Save password</button>
+      {error && <p className="error">{error}</p>}
+    </form>
+  );
+  if (embedded) return form;
   return (
     <main className="landing">
       <ThemeToggle className="landing-theme" />
-      <form className="register signin" onSubmit={submit}>
-        <h2>Choose your own password</h2>
-        <p className="muted">You signed in with a temporary password. Use at least 12 characters; a short sentence works well.</p>
-        <label>
-          Temporary password
-          <input name="current" type="password" autoComplete="current-password" required />
-        </label>
-        <label>
-          New password
-          <input name="next" type="password" autoComplete="new-password" minLength={12} required />
-        </label>
-        <button type="submit">Save password</button>
-        {error && <p className="error">{error}</p>}
-      </form>
+      {form}
     </main>
   );
 }

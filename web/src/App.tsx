@@ -12,13 +12,14 @@ import { WorkQueue } from './views/WorkQueue';
 import { ProblemPanel } from './views/ProblemPanel';
 import { CustomerPanel } from './views/CustomerPanel';
 import { Customers } from './views/Customers';
+import { Team } from './views/Team';
 import { LogisticsBoard } from './views/LogisticsBoard';
 import { FinanceBoard } from './views/FinanceBoard';
 import { CommercialBoard } from './views/CommercialBoard';
 import { ThemeToggle } from './theme';
 
-type Tab = 'overview' | 'work' | 'sector' | 'queue' | 'customers' | 'logistics' | 'finance' | 'commercial';
-type Sheet = { type: 'problem' | 'customer'; id: string };
+type Tab = 'overview' | 'work' | 'sector' | 'queue' | 'customers' | 'logistics' | 'finance' | 'commercial' | 'team';
+type Sheet = { type: 'problem' | 'customer' | 'password'; id: string };
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -51,6 +52,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         { id: 'finance', label: 'Money at risk' },
         { id: 'commercial', label: 'Catalog' },
         { id: 'customers', label: 'Customers' },
+        ...(me.role === 'ADMIN' ? [{ id: 'team' as Tab, label: 'Team' }] : []),
       ]
     : [
         { id: 'work', label: 'To fix' },
@@ -128,6 +130,11 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
           )}
           <span className="scope">Seeing {scope}</span>
           <ThemeToggle />
+          {!me.isPersona && (
+            <button type="button" className="quiet" onClick={() => setSheets([{ type: 'password', id: me.id }])}>
+              Password
+            </button>
+          )}
           <button type="button" className="quiet" onClick={leave}>
             {me.isPersona ? 'Change point of view' : 'Sign out'}
           </button>
@@ -142,6 +149,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         {tab === 'logistics' && <LogisticsBoard />}
         {tab === 'finance' && <FinanceBoard />}
         {tab === 'commercial' && <CommercialBoard />}
+        {tab === 'team' && <Team />}
         {tab === 'sector' &&
           (isManager ? (
             <>
@@ -161,8 +169,10 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
       </main>
 
       {sheet && (
-        <Panel key={`${sheet.type}-${sheet.id}`} title={sheet.type === 'problem' ? 'Problem' : 'Customer'} onClose={closeSheets} onBack={sheets.length > 1 ? back : undefined}>
-          {sheet.type === 'problem' ? <ProblemPanel id={sheet.id} /> : <CustomerPanel id={sheet.id} />}
+        <Panel key={`${sheet.type}-${sheet.id}`} title={sheet.type === 'problem' ? 'Problem' : sheet.type === 'customer' ? 'Customer' : 'Password'} onClose={closeSheets} onBack={sheets.length > 1 ? back : undefined}>
+          {sheet.type === 'problem' && <ProblemPanel id={sheet.id} />}
+          {sheet.type === 'customer' && <CustomerPanel id={sheet.id} />}
+          {sheet.type === 'password' && <ChangePassword embedded onDone={closeSheets} />}
         </Panel>
       )}
     </div>

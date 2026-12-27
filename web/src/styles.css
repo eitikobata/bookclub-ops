@@ -1055,3 +1055,23 @@ ul.asks li {
     padding: 0.1rem 0;
   }
 }
+
+.staff-link {
+  margin-top: 1rem;
+  font-size: var(--step--1);
+}
+
+/* The one-time temporary password: easy to copy, impossible to miss. */
+.handover {
+  margin-top: 1rem;
+  padding: 1rem;
+  border-left: 3px solid var(--landed);
+  background: var(--landed-wash);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.secret code {
+  font-size: var(--step-1);
+  letter-spacing: 0.02em;
+}
