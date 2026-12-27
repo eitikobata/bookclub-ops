@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { fxToUsd, MetricsService } from '../metrics/metrics.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { SlackService } from '../integrations/slack/slack.service.ts';
 import { addDays } from '../common/dates.ts';
 
 const SECTOR_NAME: Record<string, string> = {
@@ -22,11 +23,10 @@ const money = (cents: number, currency: string) =>
  */
 @Injectable()
 export class WeeklyReportService {
-  private readonly logger = new Logger(WeeklyReportService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly metrics: MetricsService,
+    private readonly slack: SlackService,
   ) {}
 
   async build() {
@@ -69,14 +69,7 @@ export class WeeklyReportService {
   /** Builds the report and posts it when a webhook is configured. */
   async send() {
     const report = await this.build();
-    const url = process.env.SLACK_WEBHOOK_URL;
-    if (!url) return { ...report, sent: false, reason: 'SLACK_WEBHOOK_URL is not set' };
-    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: report.text }) });
-    if (!res.ok) {
-      this.logger.error(`Slack answered ${res.status}`);
-      return { ...report, sent: false, reason: `Slack answered ${res.status}` };
-    }
-    return { ...report, sent: true };
+    return { ...report, ...(await this.slack.post(report.text)) };
   }
 
   /** Cost in USD cents by origin sector for [from, to). */

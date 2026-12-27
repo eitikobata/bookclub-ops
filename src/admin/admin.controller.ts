@@ -1,3 +1,5 @@
+import { AlertsService } from '../integrations/slack/alerts.service.ts';
+import { SlackService } from '../integrations/slack/slack.service.ts';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query, UseGuards, ForbiddenException } from '@nestjs/common';
 import { ShipmentStatus } from '../generated/prisma/client.ts';
 import { FulfillmentQueue } from '../fulfillment/fulfillment.queue.ts';
@@ -22,7 +24,21 @@ export class AdminController {
     private readonly simulator: SimulatorService,
     private readonly metrics: MetricsService,
     private readonly report: WeeklyReportService,
+    private readonly alerts: AlertsService,
+    private readonly slack: SlackService,
   ) {}
+
+  /** Setup check: one message to the configured Slack channel. */
+  @Post('slack/test')
+  slackTest() {
+    return this.slack.post(':wave: bookclub-ops is connected to this channel.');
+  }
+
+  /** Runs the alert check now (it also runs every 15 minutes when Slack is configured). */
+  @Post('alerts/check')
+  alertsCheck() {
+    return this.alerts.check();
+  }
 
   /** The weekly report as text; ?send=true posts it to Slack when a webhook is configured. */
   @Post('report/weekly')

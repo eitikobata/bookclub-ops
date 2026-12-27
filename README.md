@@ -20,13 +20,13 @@ Subscription businesses often run on disconnected tools: one for billing, one fo
 - **Inventory as a ledger.** Stock on hand is the sum of movements, each with a reason and a reference, so every discrepancy can be traced.
 - **Concurrency-safe reservations.** Reserving a copy locks the title row. When stock runs out the entitlement becomes a backorder and an `OVERSELL` incident is raised immediately.
 - **Versioned plans.** Subscribers keep the plan version they were sold.
-- **One customer, many providers.** Billing (Stripe, Guru) and helpdesk (Re:amaze, Airys) are adapters with references back to a single customer record.
+- **One customer, many providers.** Billing (Stripe, Guru) and helpdesk (Re:amaze, Airys) are adapters with references back to a single customer record. What each one does today, and how far it was verified, is in [Integrations](#integrations).
 - **Idempotent integrations.** Every webhook goes through one entry point guarded by a unique constraint.
 - **Root-cause incidents.** Every operational cost (oversell, refund, reship, ticket, cancellation) is tagged with where it *surfaced* and where it *originated*. Reports show which sector generates cost, not which one receives complaints.
 
 ## Try it
 
-Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view). Anything you change there is kept for you only, for 24 hours, so the next visitor finds the demo as it was. Package actions (send, send again, swap) run against the real data and are then undone: you see exactly what would happen.
+Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view). Anything you change there is kept for you only, for 24 hours, so the next visitor finds the demo as it was. Package actions (send, send again, swap) run against the real data and are then undone: you see exactly what would happen. Replies to customers are previewed, never sent.
 
 ![Choosing a point of view, with three stories to try](docs/screens/landing.png)
 
@@ -48,6 +48,38 @@ The console opens on search. A customer opens as a page with a tab per record: r
 
 ![The member's view of the same customer](docs/screens/member-view.png)
 
+## Integrations
+
+Every provider talks to the core through an adapter that turns its payloads into the same billing or ticket facts, behind one idempotent entry point (a unique key per provider event). Status, without rounding up:
+
+| Provider | Direction | What it does | Verified against |
+| --- | --- | --- | --- |
+| **Stripe** (US billing) | in | Paid and failed invoices, cancellations with the portal's reason; plan prices created in Stripe from our catalog | A real Stripe account in test mode, on the live deployment |
+| **Digital Manager Guru** (BR billing) | in | Subscription webhooks: paid cycle, overdue charge, cancellation with the member's reason, expiry after a failed charge. Signature checked with Standard Webhooks, 5-minute replay window, Guru's retry table respected (401/422 final, 500 retried) | Guru's public documentation and signed sample deliveries. Every simulated Brazilian subscription in the demo goes through this adapter. Not yet a live Guru account (paid plans only) |
+| **Re:amaze** (US helpdesk) | in and out | Conversations become tickets classified by root cause; agents reply, leave internal notes and close the conversation from the console, as themselves | The documented API and webhooks, with a stand-in server in the tests |
+| **Airys** (BR helpdesk) | in | Conversations become tickets through an inbound contract defined here (Standard Webhooks signature). Airys configures webhooks per contract and has no public API, so replies are kept in the console and sent from Airys | The contract in this repository |
+| **Slack** | out | Monday summary for management; alerts for an urgent ask between teams, an ask past its deadline and a costly problem, each sent once, with links into the console | Slack incoming webhooks, with a stand-in server in the tests |
+
+Configuration is by environment variable: `STRIPE_*`, `GURU_WEBHOOK_SECRET`, `REAMAZE_BRAND` + `REAMAZE_LOGIN_EMAIL` + `REAMAZE_API_TOKEN` (+ `REAMAZE_WEBHOOK_SECRET`), `AIRYS_WEBHOOK_SECRET`, `SLACK_WEBHOOK_URL` (+ `SLACK_ALERTS=off`, `APP_URL` for links). An adapter without its variables answers 503 and the rest of the system runs.
+
+## Design decisions
+
+- **Stock is a ledger, never a number.** On hand is the sum of movements, each with a reason and a reference. A discrepancy can always be traced to the movement that caused it.
+- **The last copy cannot be sold twice.** A reservation locks the title row (`SELECT … FOR UPDATE`) inside the transaction that counts what is available. Running out is an event: a backorder and an `OVERSELL` problem, served first-come when stock arrives.
+- **Every webhook is applied once.** A unique (provider, event id) row claims the event before the handler runs; a failed event keeps its error and is reprocessed on the provider's retry.
+- **One business clock.** Every business timestamp comes from one clock, which the simulator pins to its simulated day, so reports by period mean the same for real and simulated data.
+- **The demo is deterministic.** The simulator draws from seeded random streams keyed by what is being decided, so a run can be replayed and is tested against business invariants (stock never negative, one payment one cycle, every problem charged to the right sector).
+- **A public demo that nobody can break.** Visitors' changes live in a 24-hour sandbox; actions that touch shipments run for real inside a transaction that is then rolled back, so the visitor sees the real outcome, including the real errors.
+- **Problems are owned by where they started.** The owner is the sector that caused a problem, or the one it landed on when a third party did; the domain closes what it fixes by itself (a valid address, a restock, a charge that goes through).
+
+## Where to look in the code
+
+- `src/entitlements/entitlements.service.ts`: the reservation and its lock.
+- `src/integrations/inbound-events.service.ts` and `src/integrations/guru/`: idempotent ingestion and a full adapter, signature to billing facts.
+- `src/fulfillment/shipment-ops.service.ts`: support's package actions, including the guest rollback.
+- `src/simulator/simulator.service.ts` and `test/simulator.spec.ts`: the simulated company and the invariants it is tested against.
+- `src/incidents/incidents.service.ts`: how a problem gets its origin, owner and cost.
+
 ## Environments
 
 The same image runs as two deployments with separate databases. **Demo** runs the simulator, which writes a fictional company's history on its own calendar. **Live** turns the simulator off (`SIMULATOR_ENABLED=false`), runs on the real calendar and receives real Stripe test-mode events. Keeping them apart stops simulated days from batching or shipping cycles that real customers are owed. When both share one Redis, `QUEUE_PREFIX` keeps their job queues apart.
@@ -58,4 +90,4 @@ NestJS 11 · Prisma 7 · PostgreSQL 16 · BullMQ + Redis · Stripe · Vitest (in
 
 ## Status
 
-Done: domain model, concurrency-safe reservations, idempotent webhook ingestion, the Stripe billing adapter (paid and failed invoices, cancellations, test-mode price sync) and fulfillment (cycle opening, per-customer batches with frozen addresses, dispatch through a BullMQ queue, carrier tracking, reships charged to their root cause). A deterministic simulator runs the demo company day by day through the same services (signups, renewals, failed payments, cancellations, oversells, late batches, lost and returned packages, restocks), and its runs are tested against business invariants. A metrics API reports revenue, MRR, churn, charge failures, fulfillment quality, stock and incident cost by origin versus where it surfaced, and names the sector to act on; every timestamp comes from one business clock, so periods mean the same for real and simulated data. A support module turns helpdesk conversations into tickets (Re:amaze through its signed webhooks; Airys, which configures webhooks per contract, through an inbound contract defined here and signed with Standard Webhooks, replay-protected). Every delivery is applied as a snapshot of the conversation. The module classifies each ticket from what the system knows about the customer: a lost or returned package, an out-of-stock copy, an address that blocks shipping, a late batch or a failed charge. Agents can override the cause with a tag. A ticket with a cause is charged to the sector where the problem started, so the reports show how much of the support volume other sectors create. The catalog calendar (monthly cycles kept two months ahead, opened to yearly subscribers 20 days before they start) is shared: the simulator drives it on simulated days with its own curation, and the live environment runs it as a daily BullMQ job on the real date, leaving title choice to a person. People sign in with opaque, revocable sessions (scrypt-hashed passwords, lockout after repeated failures, temporary passwords that must be changed, deactivation that ends sessions at once). Roles follow the thesis: management sees every sector; staff see the incidents their sector caused or received, limited to their markets; the ticket queue belongs to support. Machine endpoints keep a separate key. The public demo has no sign-up or passwords: a role picker (DEMO_PERSONAS=true) opens a session as one of seven non-admin personas, so a visitor sees exactly what each role sees. The console (React, served by the API at /app/) opens each point of view with one sentence that answers its question, then two ledgers: what the sector started and what landed on it from elsewhere. Management sees a flow diagram of where problems start and where they land, weighted by cost. Every problem has an owner (the sector that caused it, or the one it landed on when a third party did), a status and a timeline; each sector opens on its own work list, and the customer card puts subscriptions, packages, payments, conversations and problems on one screen. The domain closes what it fixes by itself (a valid address, a restock, a charge that goes through). In the public demo a visitor's changes stay in their own sandbox for 24 hours, so the next visitor finds the demo intact. Teams ask each other for things through tracked asks with a deadline and a written answer, instead of chat threads. Logistics sees stock and packages, finance the money at risk, commercial the cycles still without a title, why members leave (split into what a team can act on and what it cannot) and where recurring revenue is heading; management compares each sector against the previous 30 days and gets a weekly summary in Slack (SLACK_WEBHOOK_URL). Any customer card can be switched to what the member sees in their own area.
+Done and deployed: subscriptions and versioned plans (monthly, yearly, two and three years, patron), entitlements, inventory, fulfillment (cycles, batches, dispatch, tracking, replacements), support's package actions, root-cause problems with owners and work lists, asks between teams, sector boards, the search-first console with a page per customer, sign-in with roles and markets, the deterministic simulator, and the integrations above. Next: a live Guru account and a Re:amaze account to verify those two adapters end to end, then the member-facing site.

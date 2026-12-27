@@ -1,6 +1,8 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { BillingService } from '../billing/billing.service.ts';
-import { InvoiceFacts } from '../billing/billing.types.ts';
+import { CancellationFacts, InvoiceFacts } from '../billing/billing.types.ts';
+import { GuruService } from '../integrations/guru/guru.service.ts';
+import { guruCancellationDelivery, guruSubscriptionDelivery } from '../integrations/guru/guru.sample.ts';
 import { PostalAddress, recordAddress } from '../customers/address.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
 import { BillingInterval, Channel, ContactReason, MarketCode, Provider } from '../generated/prisma/client.ts';
@@ -160,6 +162,7 @@ export class SimulatorService {
     private readonly inventory: InventoryService,
     private readonly support: SupportService,
     private readonly calendar: CalendarService,
+    private readonly guru: GuruService,
   ) {}
 
   async state() {
@@ -308,7 +311,7 @@ export class SimulatorService {
           );
           if (!version) continue;
           const id = `${day}_${club}_${market}_${i}`.toLowerCase();
-          await this.billing.recordPaidInvoice({
+          await this.paid({
             provider: PROVIDER[market],
             invoiceExternalId: `${SIM_PREFIX}in_${id}_0`,
             subscriptionExternalId: `${SIM_PREFIX}sub_${id}`,
@@ -328,6 +331,34 @@ export class SimulatorService {
         }
       }
     }
+  }
+
+  // The US market bills straight into billing (Stripe's adapter is exercised by real test-mode
+  // events on live); the BR market sends Guru deliveries through the Guru adapter.
+
+  private async paid(facts: InvoiceFacts) {
+    if (facts.provider !== 'GURU') return void (await this.billing.recordPaidInvoice(facts));
+    await this.viaGuru(`paid_${facts.invoiceExternalId}`, guruSubscriptionDelivery(facts, 'active'));
+  }
+
+  private async failed(facts: InvoiceFacts) {
+    if (facts.provider !== 'GURU') return void (await this.billing.recordFailedInvoice(facts));
+    await this.viaGuru(`failed_${facts.invoiceExternalId}`, guruSubscriptionDelivery(facts, 'pastdue'));
+  }
+
+  private async cancel(c: CancellationFacts) {
+    if (c.provider !== 'GURU') return void (await this.billing.recordCancellation(c));
+    // A charge that never went through ends as "expired"; a member's reason arrives as the text
+    // of the club's reason list, which the adapter matches to our causes.
+    const reason = c.causeCode === 'PAYMENT_FAILED' || c.causeCode === 'CUSTOMER_CHOICE'
+      ? null
+      : (await this.prisma.cause.findUniqueOrThrow({ where: { code: c.causeCode } })).description;
+    await this.viaGuru(`cancel_${c.subscriptionExternalId}`, guruCancellationDelivery(c.subscriptionExternalId, c.canceledAt, reason, c.causeCode === 'PAYMENT_FAILED'));
+  }
+
+  private async viaGuru(id: string, payload: unknown) {
+    const res = await this.guru.deliver(`${SIM_PREFIX}gw_${id}`, payload);
+    if (res.status === 'FAILED') throw new Error(`Guru delivery ${id} failed: ${res.error}`);
   }
 
   /** Due subscriptions renew, fail (then recover or churn within 3 days) or cancel. */
@@ -358,10 +389,10 @@ export class SimulatorService {
         if (today.getTime() - period.getTime() < 3 * DAY) continue; // dunning window
         // Own stream: reusing the renewal stream would replay the draw that caused the failure.
         if (streamFor(seed, `dunning:${sub.externalId}:${period.toISOString()}`)() < RATES.dunningRecovery) {
-          await this.billing.recordPaidInvoice(facts);
+          await this.paid(facts);
           r.renewals++;
         } else {
-          await this.billing.recordCancellation({ provider: sub.provider!, subscriptionExternalId: sub.externalId!, canceledAt: today, causeCode: 'PAYMENT_FAILED' });
+          await this.cancel({ provider: sub.provider!, subscriptionExternalId: sub.externalId!, canceledAt: today, causeCode: 'PAYMENT_FAILED' });
           r.cancellations++;
         }
         continue;
@@ -370,13 +401,13 @@ export class SimulatorService {
       const roll = rnd();
       if (roll < RATES.monthlyCancel) {
         const causeCode = await this.cancelReason(seed, sub.externalId!, sub.customerId, today);
-        await this.billing.recordCancellation({ provider: sub.provider!, subscriptionExternalId: sub.externalId!, canceledAt: today, causeCode });
+        await this.cancel({ provider: sub.provider!, subscriptionExternalId: sub.externalId!, canceledAt: today, causeCode });
         r.cancellations++;
       } else if (roll < RATES.monthlyCancel + RATES.paymentFailure) {
-        await this.billing.recordFailedInvoice(facts);
+        await this.failed(facts);
         r.failedPayments++;
       } else {
-        await this.billing.recordPaidInvoice(facts);
+        await this.paid(facts);
         r.renewals++;
       }
     }

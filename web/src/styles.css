@@ -1370,3 +1370,47 @@ tr.row-form td {
 .pkg-body > button {
   margin-top: 0.75rem;
 }
+
+/* ───────────── Replies ───────────── */
+
+ol.reply-list {
+  margin: 0 0 1rem;
+}
+
+ol.reply-list li {
+  border-left: 2px solid var(--ink);
+  padding: 0.25rem 0 0.25rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+ol.reply-list li.reply-note {
+  border-left-style: dashed;
+  border-left-color: var(--ink-soft);
+}
+
+ol.reply-list p {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap;
+}
+
+.replies .segmented {
+  margin: 0.5rem 0 0.75rem;
+}
+
+ol.reply-list {
+  list-style: none;
+  padding: 0;
+}
+
+label.check {
+  display: flex;
+  flex-direction: row;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+label.check input {
+  width: auto;
+  margin: 0;
+}

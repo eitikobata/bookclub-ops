@@ -3,6 +3,7 @@ import { IncidentStatus, Sector } from '../generated/prisma/client.ts';
 import { type AuthContext, CurrentAuth, SessionGuard } from '../auth/session.guard.ts';
 import { CustomersService } from '../customers/customers.service.ts';
 import { ShipmentOpsService } from '../fulfillment/shipment-ops.service.ts';
+import { RepliesService } from '../support/replies.service.ts';
 import { IncidentWorkflowService, type QueueFilter } from './incident-workflow.service.ts';
 
 const actorOf = (auth: AuthContext) => ({ user: auth.user, sandbox: auth.sandbox });
@@ -15,7 +16,19 @@ export class WorkController {
     private readonly workflow: IncidentWorkflowService,
     private readonly customers: CustomersService,
     private readonly ops: ShipmentOpsService,
+    private readonly replies: RepliesService,
   ) {}
+
+  @Get('conversations/:id/replies')
+  repliesOf(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.replies.list(actorOf(auth), id);
+  }
+
+  @Post('conversations/:id/replies')
+  @HttpCode(200)
+  reply(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.replies.reply(actorOf(auth), id, body ?? {});
+  }
 
   /** The caller's sector queue; management may pick a sector (or see every owner). */
   @Get('work')

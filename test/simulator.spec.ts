@@ -93,6 +93,16 @@ describe('simulated operation: 75 days, seed 7', () => {
     expect(rows.filter((r) => r.paid !== r.granted)).toEqual([]);
   });
 
+  it('the Brazilian market bills through the Guru adapter: every BR payment arrived as a Guru delivery', async () => {
+    const brPayments = await prisma.payment.count({ where: { provider: 'GURU', status: 'SUCCEEDED', customer: { market: { code: 'BR' } }, NOT: { externalId: { startsWith: 'sim_addon_' } } } });
+    const deliveries = await prisma.inboundEvent.findMany({ where: { provider: 'GURU' }, select: { type: true, processedAt: true, error: true } });
+    expect(brPayments).toBeGreaterThan(50);
+    expect(deliveries.filter((d) => d.type === 'subscription.active').length).toBe(brPayments);
+    expect(deliveries.some((d) => d.type === 'subscription.pastdue')).toBe(true);
+    expect(deliveries.some((d) => d.type.startsWith('subscription.canceled') || d.type === 'subscription.expired')).toBe(true);
+    expect(deliveries.filter((d) => !d.processedAt || d.error)).toEqual([]);
+  });
+
   it('every incident is attributed to the origin sector of its cause', async () => {
     const wrong = await prisma.$queryRaw<{ id: string }[]>`
       SELECT i.id FROM "Incident" i JOIN "Cause" c ON c.code = i."causeCode"

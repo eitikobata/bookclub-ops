@@ -9,6 +9,7 @@ import { rememberCustomer } from './Customers';
 import { AskForm, AskList } from './Handoffs';
 import { MemberPreview } from './MemberPreview';
 import { NewPackage, ResendForm, SwapForm } from './ShippingActions';
+import { ConversationReplies } from './Replies';
 
 const SECTIONS = [
   { id: 'overview', label: 'Details' },
@@ -397,10 +398,11 @@ function Shipments({ id }: { id: string }) {
 }
 
 function Conversations({ card }: { card: CustomerCard }) {
+  const [open, setOpen] = useState<string | null>(null);
   if (!card.tickets.length) return <p className="empty section-body">The customer has not written in.</p>;
   return (
     <div className="section-body">
-      <p className="sub">Replies happen in the helpdesk; this is what each conversation was about and what caused it.</p>
+      <p className="sub">What each conversation was about, what caused it, and the team's replies. Answer from here: it goes to the helpdesk the customer wrote to.</p>
       <table className="data">
         <thead>
           <tr>
@@ -409,11 +411,15 @@ function Conversations({ card }: { card: CustomerCard }) {
             <th scope="col">Channel</th>
             <th scope="col">Status</th>
             <th scope="col">Why it happened</th>
+            <th scope="col">
+              <span className="visually-hidden">Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
           {card.tickets.map((t) => (
-            <tr key={t.id}>
+            <Fragment key={t.id}>
+            <tr>
               <td>{when(t.openedAt)}</td>
               <td>
                 {REASON[t.reason] ?? t.reason}
@@ -422,7 +428,20 @@ function Conversations({ card }: { card: CustomerCard }) {
               <td>{CHANNEL[t.channel] ?? t.channel}</td>
               <td>{TICKET[t.status] ?? t.status}</td>
               <td>{t.cause ? `Started in ${SECTOR[t.cause.originSector].toLowerCase()}` : <span className="muted">No failure found</span>}</td>
+              <td>
+                <button type="button" className="small" aria-expanded={open === t.id} onClick={() => setOpen(open === t.id ? null : t.id)}>
+                  {open === t.id ? 'Close' : 'Reply'}
+                </button>
+              </td>
             </tr>
+            {open === t.id && (
+              <tr className="row-form">
+                <td colSpan={6}>
+                  <ConversationReplies ticketId={t.id} />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
       </table>

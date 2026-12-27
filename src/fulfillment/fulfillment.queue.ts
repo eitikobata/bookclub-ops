@@ -5,6 +5,7 @@ import { SimulatorService, simulatorEnabled } from '../simulator/simulator.servi
 import { clock } from '../common/clock.ts';
 import { startOfUtcDay } from '../common/dates.ts';
 import { WeeklyReportService } from '../reports/weekly-report.service.ts';
+import { AlertsService } from '../integrations/slack/alerts.service.ts';
 import { CalendarService } from './calendar.service.ts';
 import { FulfillmentService } from './fulfillment.service.ts';
 
@@ -16,7 +17,8 @@ export type FulfillmentJob =
   | { name: 'dispatch-batch'; data: { batchId: string } }
   | { name: 'simulate'; data: { days: number } }
   | { name: 'calendar'; data: Record<string, never> }
-  | { name: 'weekly-report'; data: Record<string, never> };
+  | { name: 'weekly-report'; data: Record<string, never> }
+  | { name: 'alerts'; data: Record<string, never> };
 
 const SIMULATOR_SCHEDULER = 'simulator-tick';
 const CALENDAR_SCHEDULER = 'calendar-tick';
@@ -25,6 +27,8 @@ export const CALENDAR_CRON = '0 9 * * *';
 const REPORT_SCHEDULER = 'weekly-report';
 /** Mondays 11:00 UTC (08:00 in Brazil): in the manager's channel before the weekly meeting. */
 export const REPORT_CRON = '0 11 * * 1';
+const ALERTS_SCHEDULER = 'slack-alerts';
+const ALERTS_EVERY_MS = 15 * 60_000;
 
 /** One boot run per day: instances that start the same day share it (BullMQ ignores a duplicate jobId). */
 export const calendarBootJobId = (now = new Date()) => `calendar-boot-${now.toISOString().slice(0, 10)}`;
@@ -65,6 +69,11 @@ export class FulfillmentQueue implements OnModuleInit {
         await this.queue.upsertJobScheduler(REPORT_SCHEDULER, { pattern: REPORT_CRON, tz: 'UTC' }, { name: 'weekly-report', data: {} });
       } else {
         await this.queue.removeJobScheduler(REPORT_SCHEDULER);
+      }
+      if (process.env.SLACK_WEBHOOK_URL && process.env.SLACK_ALERTS !== 'off') {
+        await this.queue.upsertJobScheduler(ALERTS_SCHEDULER, { every: ALERTS_EVERY_MS }, { name: 'alerts', data: {} });
+      } else {
+        await this.queue.removeJobScheduler(ALERTS_SCHEDULER);
       }
     } catch (e) {
       this.logger.error(`could not update the calendar schedule: ${(e as Error).message}`);
@@ -125,6 +134,7 @@ export class FulfillmentProcessor extends WorkerHost {
     private readonly simulator: SimulatorService,
     private readonly calendar: CalendarService,
     private readonly report: WeeklyReportService,
+    private readonly alerts: AlertsService,
   ) {
     super();
   }
@@ -153,6 +163,8 @@ export class FulfillmentProcessor extends WorkerHost {
         const r = await this.report.send();
         return { sent: r.sent, reason: 'reason' in r ? r.reason : undefined };
       }
+      case 'alerts':
+        return this.alerts.check();
       default:
         throw new Error(`Unknown job: ${job.name}`);
     }

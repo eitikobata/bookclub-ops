@@ -3,6 +3,7 @@ import { HandoffStatus, Prisma, Sector } from '../generated/prisma/client.ts';
 import { scopeOf } from '../auth/session.guard.ts';
 import { type Actor, IncidentWorkflowService, SANDBOX_TTL_MS } from '../incidents/incident-workflow.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { AlertsService } from '../integrations/slack/alerts.service.ts';
 
 const WORK_SECTORS: Sector[] = ['SUPPORT', 'LOGISTICS', 'FINANCE', 'COMMERCIAL', 'REGISTRATION'];
 const ASK_MAX = 1000;
@@ -18,6 +19,7 @@ export class HandoffsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflow: IncidentWorkflowService,
+    private readonly alerts: AlertsService,
   ) {}
 
   async create(actor: Actor, body: { toSector?: unknown; ask?: unknown; dueHours?: unknown; customerId?: unknown; incidentId?: unknown }) {
@@ -68,6 +70,7 @@ export class HandoffsService {
       },
       include: include,
     });
+    if (dueHours === 4) await this.alerts.urgentAsk(row);
     return view(row, at);
   }
 
