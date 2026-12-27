@@ -20,6 +20,7 @@ import { EntitlementsService } from './entitlements/entitlements.service.ts';
 import { FULFILLMENT_QUEUE, FulfillmentProcessor, FulfillmentQueue } from './fulfillment/fulfillment.queue.ts';
 import { CalendarService } from './fulfillment/calendar.service.ts';
 import { FulfillmentService } from './fulfillment/fulfillment.service.ts';
+import { ShipmentOpsService } from './fulfillment/shipment-ops.service.ts';
 import { HealthController } from './health/health.controller.ts';
 import { RootController } from './health/root.controller.ts';
 import { IncidentsService } from './incidents/incidents.service.ts';
@@ -56,6 +57,7 @@ import { SupportService } from './support/support.service.ts';
     BillingService,
     SupportService,
     FulfillmentService,
+    ShipmentOpsService,
     CalendarService,
     FulfillmentQueue,
     FulfillmentProcessor,

@@ -1,4 +1,5 @@
 import { PrismaClient } from '../../generated/prisma/client.ts';
+import { INTERVAL_MONTHS, planLabel } from '../../common/plans.ts';
 
 /** The slice of the Stripe SDK the sync uses, so tests can pass a fake. */
 export interface StripePricesApi {
@@ -12,7 +13,7 @@ export interface StripePricesApi {
       product: string;
       unit_amount: number;
       currency: string;
-      recurring: { interval: 'month' | 'year' };
+      recurring: { interval: 'month' | 'year'; interval_count?: number };
       lookup_key: string;
     }): Promise<{ id: string }>;
   };
@@ -52,7 +53,7 @@ export async function syncStripePrices(prisma: PrismaClient, stripe: StripePrice
       await stripe.products.retrieve(productId);
     } catch (e) {
       if (!isNotFound(e)) throw e;
-      await stripe.products.create({ id: productId, name: `${v.plan.club.name} (${v.interval.toLowerCase()}ly)` });
+      await stripe.products.create({ id: productId, name: `${v.plan.club.name} (${planLabel(v.interval, v.plan.tier)})` });
     }
 
     const lookupKey = `${v.plan.name}-v${v.version}`;
@@ -63,7 +64,7 @@ export async function syncStripePrices(prisma: PrismaClient, stripe: StripePrice
         product: productId,
         unit_amount: v.priceCents,
         currency: v.plan.market.currency.toLowerCase(),
-        recurring: { interval: v.interval === 'YEAR' ? 'year' : 'month' },
+        recurring: v.interval === 'MONTH' ? { interval: 'month' } : { interval: 'year', interval_count: INTERVAL_MONTHS[v.interval] / 12 },
         lookup_key: lookupKey,
       }));
 

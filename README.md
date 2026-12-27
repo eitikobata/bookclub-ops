@@ -26,15 +26,16 @@ Subscription businesses often run on disconnected tools: one for billing, one fo
 
 ## Try it
 
-Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view). Anything you change there is kept for you only, for 24 hours, so the next visitor finds the demo as it was.
+Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view). Anything you change there is kept for you only, for 24 hours, so the next visitor finds the demo as it was. Package actions (send, send again, swap) run against the real data and are then undone: you see exactly what would happen.
 
 ![Choosing a point of view, with three stories to try](docs/screens/landing.png)
 
-Three stories, about two minutes each:
+Four stories, about two minutes each:
 
 1. **A package never arrived.** As *Support (US)*, open the Support queue, click the customer and ask Logistics, with a deadline. Switch to *Logistics*: the ask is at the top of their work list; answer it. Back as Support, the answer is on the customer's record.
 2. **An incomplete address is holding a shipment.** As *Registration*, open the problem and fix the address. The held shipment is released and every problem caused by that address closes. As *Management*, Registration now has nothing to fix.
-3. **Why are members leaving?** As *Commercial*, open "Catalog and members": reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.
+3. **A patron's pack is missing a book.** As *Support*, search a patron (the plan with the club's released books and every add-on included). On Shipments, start a new package with the books in stock and leave out the one that is not: it goes in the next box when a copy arrives. On Books, swap a book that has not left; on a delivered package, send one damaged book again.
+4. **Why are members leaving?** As *Commercial*, open "Catalog and members": reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.
 
 ![Management: where problems start and where they land](docs/screens/overview.png)
 
@@ -43,7 +44,7 @@ Each team opens on its own work list: what it has to fix, oldest first, and what
 ![A sector's work list](docs/screens/work-list.png)
 ![An ask from Support answered by Logistics](docs/screens/asks.png)
 
-Any customer card switches to what the member sees in their own area, so the team's answer always matches the member's page.
+The console opens on search. A customer opens as a page with a tab per record: registration and plan, payments, books (subscription, add-on bought or bonus), packages with every step from the batch to the door, conversations and problems. One tab shows what the member sees in their own area, so the team's answer always matches the member's page.
 
 ![The member's view of the same customer](docs/screens/member-view.png)
 

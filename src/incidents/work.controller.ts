@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Quer
 import { IncidentStatus, Sector } from '../generated/prisma/client.ts';
 import { type AuthContext, CurrentAuth, SessionGuard } from '../auth/session.guard.ts';
 import { CustomersService } from '../customers/customers.service.ts';
+import { ShipmentOpsService } from '../fulfillment/shipment-ops.service.ts';
 import { IncidentWorkflowService, type QueueFilter } from './incident-workflow.service.ts';
 
 const actorOf = (auth: AuthContext) => ({ user: auth.user, sandbox: auth.sandbox });
@@ -13,6 +14,7 @@ export class WorkController {
   constructor(
     private readonly workflow: IncidentWorkflowService,
     private readonly customers: CustomersService,
+    private readonly ops: ShipmentOpsService,
   ) {}
 
   /** The caller's sector queue; management may pick a sector (or see every owner). */
@@ -44,6 +46,44 @@ export class WorkController {
   @Get('customers/:id')
   card(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
     return this.customers.card(actorOf(auth), id);
+  }
+
+  @Get('customers/:id/payments')
+  payments(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.customers.payments(actorOf(auth), id);
+  }
+
+  @Get('customers/:id/books')
+  books(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.customers.books(actorOf(auth), id);
+  }
+
+  @Get('customers/:id/shipments')
+  shipments(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.customers.shipments(actorOf(auth), id);
+  }
+
+  @Get('customers/:id/shipping')
+  shipping(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.ops.options(actorOf(auth), id);
+  }
+
+  @Post('customers/:id/shipments')
+  @HttpCode(200)
+  send(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.ops.send(actorOf(auth), id, body ?? {});
+  }
+
+  @Post('shipments/:id/reship')
+  @HttpCode(200)
+  reship(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.ops.reship(actorOf(auth), id, body ?? {});
+  }
+
+  @Post('books/:id/swap')
+  @HttpCode(200)
+  swap(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.ops.swap(actorOf(auth), id, body ?? {});
   }
 
   @Post('customers/:id/address')

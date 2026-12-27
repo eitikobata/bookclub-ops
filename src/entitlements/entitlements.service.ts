@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '../generated/prisma/client.ts';
 import { IncidentsService, resolveBySystem } from '../incidents/incidents.service.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
@@ -26,46 +27,49 @@ export class EntitlementsService {
    * of the same title are serialized and the last copy cannot be sold twice.
    */
   async reserve(entitlementId: string): Promise<ReserveResult> {
-    return this.prisma.$transaction(async (tx) => {
-      const ent = await tx.entitlement.findUnique({
-        where: { id: entitlementId },
-        include: { customer: { include: { market: true } } },
-      });
-      if (!ent) throw new Error(`Entitlement not found: ${entitlementId}`);
-      if (ent.status !== 'PENDING' && ent.status !== 'BACKORDER') return { outcome: 'SKIPPED', reason: `status ${ent.status}` };
-      if (!ent.titleId) return { outcome: 'SKIPPED', reason: 'title not defined' };
+    return this.prisma.$transaction((tx) => this.reserveIn(tx, entitlementId));
+  }
 
-      await tx.$queryRaw`SELECT id FROM "Title" WHERE id = ${ent.titleId} FOR UPDATE`;
-
-      const { available } = await this.inventory.position(ent.titleId, tx);
-
-      if (available > 0) {
-        await tx.entitlement.update({
-          where: { id: ent.id },
-          data: { status: 'RESERVED', reservedAt: clock.now() },
-        });
-        if (ent.status === 'BACKORDER') {
-          await resolveBySystem(tx, { kind: 'OVERSELL', refId: ent.id }, 'Copy reserved after restock');
-        }
-        return { outcome: 'RESERVED', available: available - 1 };
-      }
-
-      if (ent.status === 'BACKORDER') return { outcome: 'BACKORDER', available, incidentId: null };
-
-      await tx.entitlement.update({ where: { id: ent.id }, data: { status: 'BACKORDER' } });
-      const incident = await this.incidents.record(
-        {
-          marketId: ent.customer.marketId,
-          kind: 'OVERSELL',
-          refId: ent.id,
-          customerId: ent.customerId,
-          surfacedIn: 'LOGISTICS',
-          causeCode: 'OVERSELL',
-          currency: ent.customer.market.currency,
-        },
-        tx,
-      );
-      return { outcome: 'BACKORDER', available, incidentId: incident.id };
+  /** The same, inside a transaction the caller already holds. */
+  async reserveIn(tx: Prisma.TransactionClient, entitlementId: string): Promise<ReserveResult> {
+    const ent = await tx.entitlement.findUnique({
+      where: { id: entitlementId },
+      include: { customer: { include: { market: true } } },
     });
+    if (!ent) throw new Error(`Entitlement not found: ${entitlementId}`);
+    if (ent.status !== 'PENDING' && ent.status !== 'BACKORDER') return { outcome: 'SKIPPED', reason: `status ${ent.status}` };
+    if (!ent.titleId) return { outcome: 'SKIPPED', reason: 'title not defined' };
+
+    await tx.$queryRaw`SELECT id FROM "Title" WHERE id = ${ent.titleId} FOR UPDATE`;
+
+    const { available } = await this.inventory.position(ent.titleId, tx);
+
+    if (available > 0) {
+      await tx.entitlement.update({
+        where: { id: ent.id },
+        data: { status: 'RESERVED', reservedAt: clock.now() },
+      });
+      if (ent.status === 'BACKORDER') {
+        await resolveBySystem(tx, { kind: 'OVERSELL', refId: ent.id }, 'Copy reserved after restock');
+      }
+      return { outcome: 'RESERVED', available: available - 1 };
+    }
+
+    if (ent.status === 'BACKORDER') return { outcome: 'BACKORDER', available, incidentId: null };
+
+    await tx.entitlement.update({ where: { id: ent.id }, data: { status: 'BACKORDER' } });
+    const incident = await this.incidents.record(
+      {
+        marketId: ent.customer.marketId,
+        kind: 'OVERSELL',
+        refId: ent.id,
+        customerId: ent.customerId,
+        surfacedIn: 'LOGISTICS',
+        causeCode: 'OVERSELL',
+        currency: ent.customer.market.currency,
+      },
+      tx,
+    );
+    return { outcome: 'BACKORDER', available, incidentId: incident.id };
   }
 }

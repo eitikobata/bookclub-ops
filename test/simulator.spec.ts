@@ -4,6 +4,7 @@ import { seedDemo } from '../src/demo/seed-data.ts';
 import { InventoryService } from '../src/inventory/inventory.service.ts';
 import { PrismaService } from '../src/prisma/prisma.service.ts';
 import { SimulatorService } from '../src/simulator/simulator.service.ts';
+import { CustomersService } from '../src/customers/customers.service.ts';
 import { ADMIN_KEY, createTestApp } from './app.ts';
 import { resetDb } from './helpers.ts';
 
@@ -82,7 +83,9 @@ describe('simulated operation: 75 days, seed 7', () => {
   it('monthly subscribers get exactly one cycle per successful payment', async () => {
     const rows = await prisma.$queryRaw<{ externalId: string; paid: bigint; granted: bigint }[]>`
       SELECT s."externalId",
-        (SELECT COUNT(*) FROM "Payment" p WHERE p."customerId" = s."customerId" AND p.status = 'SUCCEEDED') AS paid,
+        (SELECT COUNT(*) FROM "Payment" p WHERE p."customerId" = s."customerId" AND p.status = 'SUCCEEDED'
+          -- add-on purchases are one-off charges, not subscription invoices
+          AND NOT EXISTS (SELECT 1 FROM "Entitlement" b WHERE b.source = 'PURCHASE' AND b."sourceId" = p.id)) AS paid,
         (SELECT COUNT(*) FROM "Entitlement" e WHERE e.source = 'SUBSCRIPTION' AND e."sourceId" = s.id) AS granted
       FROM "Subscription" s JOIN "PlanVersion" v ON v.id = s."planVersionId"
       WHERE v.interval = 'MONTH'`;
@@ -169,6 +172,36 @@ describe('simulated operation: 75 days, seed 7', () => {
   it('a declined charge is settled when a later charge from the customer goes through', async () => {
     const settled = await prisma.incidentAction.count({ where: { kind: 'RESOLVE', note: 'A later charge went through', incident: { kind: 'PAYMENT_FAILURE' } } });
     expect(settled).toBeGreaterThan(0);
+  });
+
+  it('members spread over every term and the patron plan; prepaid terms get each cycle as it opens', async () => {
+    const terms = await prisma.subscription.groupBy({ by: ['planVersionId'], _count: true });
+    const versions = await prisma.planVersion.findMany({ where: { id: { in: terms.map((t) => t.planVersionId) } }, include: { plan: true } });
+    const kinds = new Set(versions.map((v) => `${v.plan.tier}:${v.interval}`));
+    expect(kinds).toEqual(new Set(['STANDARD:MONTH', 'STANDARD:YEAR', 'STANDARD:TWO_YEARS', 'STANDARD:THREE_YEARS', 'PATRON:YEAR']));
+    const threeYears = await prisma.subscription.findFirstOrThrow({ where: { planVersion: { interval: 'THREE_YEARS' }, status: 'ACTIVE' } });
+    expect(await prisma.entitlement.count({ where: { source: 'SUBSCRIPTION', sourceId: threeYears.id } })).toBeGreaterThan(0);
+  });
+
+  it("the customer page: a package's story from batch to door, books by where they came from, search by tracking", async () => {
+    const customers = app.get(CustomersService);
+    const admin = await prisma.user.create({ data: { email: 'a@example.com', name: 'A', role: 'ADMIN', passwordHash: 'x' } });
+    const actor = { user: admin, sandbox: null };
+    const delivered = await prisma.shipment.findFirstOrThrow({ where: { status: 'DELIVERED', batchId: { not: null } } });
+
+    const packages = await customers.shipments(actor, delivered.customerId);
+    const pkg = packages.find((p) => p.id === delivered.id)!;
+    expect(pkg.kind).toBe('CYCLE');
+    expect(pkg.steps.map((st) => st.what)).toEqual(expect.arrayContaining(['Batch opened', 'Batch closed for packing', 'Batch handed to the carrier', 'Label created', 'Delivered']));
+    const times = pkg.steps.map((st) => st.at.getTime());
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(pkg.steps.at(-1)!.what).toBe('Delivered');
+
+    const books = await customers.books(actor, delivered.customerId);
+    expect(books.some((b) => b.source === 'SUBSCRIPTION' && b.deliveredAt)).toBe(true);
+
+    const found = await customers.search(actor, delivered.tracking!);
+    expect(found.map((c) => c.id)).toEqual([delivered.customerId]);
   });
 
   it('each problem has an owner who can act, and the customer it belongs to', async () => {

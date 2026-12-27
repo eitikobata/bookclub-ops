@@ -47,16 +47,18 @@ describe('Stripe price sync', () => {
 
     const report = await syncStripePrices(prisma, fake.api);
 
-    // 3 clubs x (monthly + yearly) in the US; BR is billed by another provider
-    expect(report.linked).toHaveLength(6);
-    expect(fake.products.size).toBe(6);
-    expect(fake.prices).toHaveLength(6);
+    // 3 clubs x (monthly, yearly, 2 years, 3 years, patron) in the US; BR is billed by another provider
+    expect(report.linked).toHaveLength(15);
+    expect(fake.products.size).toBe(15);
+    expect(fake.prices).toHaveLength(15);
     expect(fake.prices.find((p) => p.lookup_key === 'agora-us-year-v1')).toMatchObject({
       unit_amount: 29900,
       currency: 'usd',
       interval: 'year',
     });
-    expect(await prisma.externalPrice.count({ where: { provider: 'STRIPE' } })).toBe(6);
+    // a three-year term is a yearly price that renews every 3 years
+    expect(fake.prices.find((p) => p.lookup_key === 'agora-us-three-years-v1')).toMatchObject({ unit_amount: 77900, interval: 'year', recurring: { interval_count: 3 } });
+    expect(await prisma.externalPrice.count({ where: { provider: 'STRIPE' } })).toBe(15);
   });
 
   it('is idempotent: a second run creates nothing in Stripe and nothing in the database', async () => {
@@ -66,8 +68,8 @@ describe('Stripe price sync', () => {
     const second = await syncStripePrices(prisma, fake.api);
 
     expect(second.linked.every((l) => !l.created)).toBe(true);
-    expect(fake.prices).toHaveLength(6);
-    expect(await prisma.externalPrice.count()).toBe(6);
+    expect(fake.prices).toHaveLength(15);
+    expect(await prisma.externalPrice.count()).toBe(15);
   });
 
   it('refuses live keys', () => {

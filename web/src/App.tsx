@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type Cause, type Me, type Persona, sandbox, type Sector, session } from './api';
-import { Panel } from './components/Panel';
 import { ConsoleContext } from './context';
 import { ChangePassword, Landing } from './Landing';
 import { MARKET, SECTOR } from './labels';
@@ -10,7 +9,8 @@ import { SECTORS, SectorView } from './views/SectorView';
 import { TicketQueue } from './views/TicketQueue';
 import { WorkQueue } from './views/WorkQueue';
 import { ProblemPanel } from './views/ProblemPanel';
-import { CustomerPanel } from './views/CustomerPanel';
+import { CustomerPage } from './views/CustomerPage';
+import { go, href, useRoute } from './router';
 import { Customers } from './views/Customers';
 import { Team } from './views/Team';
 import { LogisticsBoard } from './views/LogisticsBoard';
@@ -18,8 +18,7 @@ import { FinanceBoard } from './views/FinanceBoard';
 import { CommercialBoard } from './views/CommercialBoard';
 import { ThemeToggle } from './theme';
 
-type Tab = 'overview' | 'work' | 'sector' | 'queue' | 'customers' | 'logistics' | 'finance' | 'commercial' | 'team';
-type Sheet = { type: 'problem' | 'customer' | 'password'; id: string };
+type Tab = 'search' | 'overview' | 'work' | 'sector' | 'queue' | 'logistics' | 'finance' | 'commercial' | 'team';
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -42,8 +41,10 @@ export function App() {
 function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void; onLeave: () => void }) {
   const isManager = me.role !== 'STAFF';
   // Staff open on their work list: what to do comes before how the month went.
+  // Everyone starts on search: most work begins with "who is this customer?".
   const tabs: { id: Tab; label: string }[] = isManager
     ? [
+        { id: 'search', label: 'Search' },
         { id: 'overview', label: 'Overview' },
         { id: 'work', label: 'Problems to fix' },
         { id: 'sector', label: 'Sectors' },
@@ -51,38 +52,31 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         { id: 'logistics', label: 'Stock' },
         { id: 'finance', label: 'Money at risk' },
         { id: 'commercial', label: 'Catalog' },
-        { id: 'customers', label: 'Customers' },
         ...(me.role === 'ADMIN' ? [{ id: 'team' as Tab, label: 'Team' }] : []),
       ]
     : [
+        { id: 'search', label: 'Search' },
         { id: 'work', label: 'To fix' },
         ...(me.sector === 'SUPPORT' ? [{ id: 'queue' as Tab, label: 'Support queue' }] : []),
         ...(me.sector === 'LOGISTICS' ? [{ id: 'logistics' as Tab, label: 'Stock and packages' }] : []),
         ...(me.sector === 'FINANCE' ? [{ id: 'finance' as Tab, label: 'Money at risk' }] : []),
         ...(me.sector === 'COMMERCIAL' ? [{ id: 'commercial' as Tab, label: 'Catalog and members' }] : []),
         { id: 'sector', label: `${SECTOR[me.sector!]} numbers` },
-        { id: 'customers', label: 'Customers' },
       ];
-  const [tab, setTab] = useState<Tab>(tabs[0].id);
+  const route = useRoute();
+  const [page, ...rest] = route;
+  const tab = (tabs.some((t) => t.id === page) ? page : 'search') as Tab;
   const [sector, setSector] = useState<Sector>('FINANCE');
   const causeList = useApi<Cause[]>('/causes');
   const causes = useMemo(() => new Map((causeList.data ?? []).map((c) => [c.code, c])), [causeList.data]);
   const personas = useApi<Persona[]>(me.isPersona ? '/auth/personas' : null);
 
   const [version, setVersion] = useState(0);
-  const [sheets, setSheets] = useState<Sheet[]>([]);
   const changed = useCallback(() => setVersion((v) => v + 1), []);
-  const openProblem = useCallback((id: string) => setSheets((s) => [...s, { type: 'problem', id }]), []);
-  const openCustomer = useCallback((id: string) => setSheets((s) => [...s, { type: 'customer', id }]), []);
-  const closeSheets = useCallback(() => setSheets([]), []);
-  const back = useCallback(() => setSheets((s) => s.slice(0, -1)), []);
+  // Records open as full pages with their own address, never as side sheets.
+  const openProblem = useCallback((id: string) => go('problem', id), []);
+  const openCustomer = useCallback((id: string) => go('customer', id), []);
   const ctx = useMemo(() => ({ me, version, changed, openProblem, openCustomer }), [me, version, changed, openProblem, openCustomer]);
-  const sheet = sheets.at(-1);
-
-  useEffect(() => {
-    setTab(tabs[0].id);
-    setSheets([]);
-  }, [me.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leave = async () => {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
@@ -94,6 +88,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
     session.set(r.token);
     sandbox.set(r.sandbox);
+    go('search');
     onSwitch(r.user);
   };
 
@@ -108,9 +103,9 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         <p className="brand">Bookclub ops</p>
         <nav aria-label="Views">
           {tabs.map((t) => (
-            <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+            <a key={t.id} href={href(t.id)} aria-current={page === t.id || (t.id === 'search' && page === 'customer') ? 'page' : undefined}>
               {t.label}
-            </button>
+            </a>
           ))}
         </nav>
         <div className="who">
@@ -131,9 +126,9 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
           <span className="scope">Seeing {scope}</span>
           <ThemeToggle />
           {!me.isPersona && (
-            <button type="button" className="quiet" onClick={() => setSheets([{ type: 'password', id: me.id }])}>
+            <a className="quiet" href={href('account')}>
               Password
-            </button>
+            </a>
           )}
           <button type="button" className="quiet" onClick={leave}>
             {me.isPersona ? 'Change point of view' : 'Sign out'}
@@ -143,9 +138,24 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
 
       {me.isPersona && <Hint key={me.id} me={me} />}
       <main key={me.id}>
+        {page === 'customer' && rest[0] ? (
+          <CustomerPage key={rest[0]} id={rest[0]} section={rest[1]} sub={rest[2]} />
+        ) : page === 'problem' && rest[0] ? (
+          <div className="view">
+            <p className="crumbs">
+              <a href="#" onClick={(e) => { e.preventDefault(); history.back(); }}>Back</a>
+            </p>
+            <ProblemPanel key={rest[0]} id={rest[0]} />
+          </div>
+        ) : page === 'account' && !me.isPersona ? (
+          <div className="view">
+            <ChangePassword embedded onDone={() => go('search')} />
+          </div>
+        ) : (
+          <>
+        {tab === 'search' && <Customers />}
         {tab === 'overview' && <Overview causes={causes} />}
         {tab === 'work' && <WorkQueue />}
-        {tab === 'customers' && <Customers />}
         {tab === 'logistics' && <LogisticsBoard />}
         {tab === 'finance' && <FinanceBoard />}
         {tab === 'commercial' && <CommercialBoard />}
@@ -166,15 +176,10 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
             <SectorView causes={causes} />
           ))}
         {tab === 'queue' && <TicketQueue causes={causes} />}
+          </>
+        )}
       </main>
 
-      {sheet && (
-        <Panel key={`${sheet.type}-${sheet.id}`} title={sheet.type === 'problem' ? 'Problem' : sheet.type === 'customer' ? 'Customer' : 'Password'} onClose={closeSheets} onBack={sheets.length > 1 ? back : undefined}>
-          {sheet.type === 'problem' && <ProblemPanel id={sheet.id} />}
-          {sheet.type === 'customer' && <CustomerPanel id={sheet.id} />}
-          {sheet.type === 'password' && <ChangePassword embedded onDone={closeSheets} />}
-        </Panel>
-      )}
     </div>
     </ConsoleContext.Provider>
   );
@@ -183,8 +188,8 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
 /** What to try from each point of view. Dismissed per persona, remembered by the browser. */
 const HINTS: Record<string, string> = {
   Management: 'Read the headline, then open “Problems to fix” and pick an owner. Every problem opens down to the customer it belongs to.',
-  'Support (US)': 'Open the Support queue, click a customer and use “Ask another team”. Switch to that team to answer the ask.',
-  'Support (BR)': 'Open the Support queue, click a customer and use “Ask another team”. Switch to that team to answer the ask.',
+  'Support (US)': 'Search a customer (try a patron), open Shipments and send a package, or Send again on one that arrived damaged. On Books, swap a book that has not left.',
+  'Support (BR)': 'Search a customer (try a patron), open Shipments and send a package, or Send again on one that arrived damaged. On Books, swap a book that has not left.',
   Logistics: 'Check “Stock and packages” for titles running out, then work the oldest problem in your list. Asks from other teams show at the top.',
   Finance: 'Open a declined charge and resolve it with one of the common steps, then look at “Money at risk”.',
   Commercial: 'In “Catalog and members”, pick a title for a cycle that has none, and see why members left.',

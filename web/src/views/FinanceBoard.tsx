@@ -1,6 +1,6 @@
 import { useApi } from '../useApi';
 import { useConsole } from '../context';
-import { amount, day } from '../labels';
+import { amount, day, PER } from '../labels';
 
 interface Finance {
   periodDays: number;
@@ -13,7 +13,7 @@ interface Finance {
     recoveredCharges: number;
     recoveryRate: number | null;
     atRiskMonthlyCents: number;
-    pastDue: { subscriptionId: string; customer: { id: string; email: string; name: string }; priceCents: number; interval: 'MONTH' | 'YEAR'; paidThrough: string | null }[];
+    pastDue: { subscriptionId: string; customer: { id: string; email: string; name: string }; priceCents: number; interval: string; paidThrough: string | null }[];
   }[];
 }
 
@@ -90,7 +90,7 @@ export function FinanceBoard() {
                     </td>
                     <td>{m.market}</td>
                     <td>
-                      {amount(s.priceCents, m.currency)} {s.interval === 'YEAR' ? 'a year' : 'a month'}
+                      {amount(s.priceCents, m.currency)} {PER[s.interval] ?? ''}
                     </td>
                     <td>{s.paidThrough ? day(s.paidThrough) : 'never paid'}</td>
                   </tr>

@@ -183,7 +183,9 @@ export interface CustomerCard {
   subscriptions: {
     id: string;
     club: string;
-    interval: 'MONTH' | 'YEAR';
+    interval: Interval;
+    tier: 'STANDARD' | 'PATRON';
+    plan: string;
     priceCents: number;
     status: string;
     startedAt: string;
@@ -203,6 +205,55 @@ export interface CustomerHit {
   name: string;
   email: string;
   market: Market;
+  clubs: string[];
+}
+export type Interval = 'MONTH' | 'YEAR' | 'TWO_YEARS' | 'THREE_YEARS';
+export interface PaymentRow {
+  id: string;
+  kind: 'CHARGE' | 'REFUND';
+  what: string;
+  status: 'SUCCEEDED' | 'FAILED' | 'PENDING';
+  amountCents: number;
+  currency: string;
+  at: string;
+  provider: string;
+  reference: string;
+}
+export interface BookRow {
+  id: string;
+  source: 'SUBSCRIPTION' | 'BONUS' | 'PURCHASE';
+  title: string | null;
+  club: string | null;
+  cycle: { number: number; startsAt: string } | null;
+  why: string;
+  swaps: { from: string | null; by: string; reason: string; at: string }[];
+  open: boolean;
+  status: string;
+  since: string;
+  shippedAt: string | null;
+  deliveredAt: string | null;
+  packages: number;
+  lastShipmentId: string | null;
+}
+export interface ShipmentRow {
+  id: string;
+  status: string;
+  carrier: string | null;
+  tracking: string | null;
+  createdAt: string;
+  kind: 'CYCLE' | 'REPLACEMENT' | 'MANUAL';
+  replacedBy: number;
+  cycle: string | null;
+  titles: { id: string; title: string; source: BookRow['source'] }[];
+  address: string;
+  steps: { at: string; what: string; detail?: string }[];
+}
+
+export interface ShippingOptions {
+  can: boolean;
+  owed: { id: string; title: string | null; source: BookRow['source']; cycle: string | null; status: string; packed: boolean; canSendNow: boolean; why: string }[];
+  titles: { id: string; name: string; available: number }[];
+  causes: { code: string; description: string }[];
 }
 
 export interface Handoff {

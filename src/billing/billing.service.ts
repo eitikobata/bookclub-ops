@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { recordAddress } from '../customers/address.ts';
-import { Prisma } from '../generated/prisma/client.ts';
+import { Prisma, Provider } from '../generated/prisma/client.ts';
+import { grantPatronAddOns, grantPatronPack } from '../fulfillment/patron.ts';
 import { EntitlementsService, ReserveResult } from '../entitlements/entitlements.service.ts';
 import { IncidentsService, resolveBySystem } from '../incidents/incidents.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { BillingCustomer, CancellationFacts, InvoiceFacts, UnknownPriceError } from './billing.types.ts';
 import { clock } from '../common/clock.ts';
+import { INTERVAL_MONTHS, monthlyCents } from '../common/plans.ts';
 
 type Tx = Prisma.TransactionClient;
 
@@ -71,7 +73,7 @@ export class BillingService {
       // that this subscription has not received yet. (A customer who signs up before a cycle
       // starts and renews inside it still gets one new cycle per payment.) Yearly subscribers
       // only get cycles that already exist; later ones are granted when they open.
-      const cyclesCovered = planVersion.interval === 'YEAR' ? 12 : 1;
+      const cyclesCovered = INTERVAL_MONTHS[planVersion.interval];
       const cycles = await tx.cycle.findMany({
         where: {
           clubId: planVersion.plan.clubId,
@@ -99,6 +101,9 @@ export class BillingService {
         });
         newEntitlementIds.push(...created.map((e) => e.id));
       }
+      // Patrons: the pack of released books (once) and the add-on of each cycle granted now.
+      newEntitlementIds.push(...(await grantPatronPack(tx, subscription.id)));
+      for (const cycle of cycles) newEntitlementIds.push(...(await grantPatronAddOns(tx, cycle.id)));
       return { subscriptionId: subscription.id, newEntitlementIds };
     });
 
@@ -108,6 +113,37 @@ export class BillingService {
       reservations.push(await this.entitlements.reserve(id));
     }
     return { subscriptionId, grantedEntitlements: newEntitlementIds.length, reservations };
+  }
+
+  /**
+   * A member buys the cycle's add-on: the charge, and the book, which goes out in the cycle's
+   * box. Replaying the same purchase changes nothing.
+   */
+  async recordAddOnPurchase(facts: { provider: Provider; externalId: string; customerId: string; cycleId: string; amountCents: number; currency: string }) {
+    const entitlementId = await this.prisma.$transaction(async (tx) => {
+      const cycle = await tx.cycle.findUniqueOrThrow({ where: { id: facts.cycleId } });
+      if (!cycle.addOnTitleId) throw new Error(`Cycle ${cycle.id} has no add-on`);
+      const payment = await tx.payment.upsert({
+        where: { provider_externalId: { provider: facts.provider, externalId: facts.externalId } },
+        create: {
+          customerId: facts.customerId,
+          provider: facts.provider,
+          externalId: facts.externalId,
+          kind: 'CHARGE',
+          amountCents: facts.amountCents,
+          currency: facts.currency,
+          status: 'SUCCEEDED',
+          at: clock.now(),
+        },
+        update: {},
+      });
+      const [ent] = await tx.entitlement.createManyAndReturn({
+        data: [{ customerId: facts.customerId, source: 'PURCHASE', sourceId: payment.id, cycleId: cycle.id, titleId: cycle.addOnTitleId }],
+        skipDuplicates: true,
+      });
+      return ent?.id ?? null;
+    });
+    return { entitlementId, reservation: entitlementId ? await this.entitlements.reserve(entitlementId) : null };
   }
 
   /** Failed charge: records it, flags the subscription and raises a FINANCE incident. */
@@ -183,10 +219,7 @@ export class BillingService {
         data: { status: 'CANCELED' },
       });
 
-      const monthlyValue =
-        subscription.planVersion.interval === 'YEAR'
-          ? Math.round(subscription.planVersion.priceCents / 12)
-          : subscription.planVersion.priceCents;
+      const monthlyValue = monthlyCents(subscription.planVersion.priceCents, subscription.planVersion.interval);
 
       await this.incidents.record(
         {

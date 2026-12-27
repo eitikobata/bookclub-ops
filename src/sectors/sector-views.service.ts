@@ -8,6 +8,7 @@ import { InventoryService } from '../inventory/inventory.service.ts';
 import { MetricsService } from '../metrics/metrics.service.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
+import { monthlyCents } from '../common/plans.ts';
 
 /** A copy count at or under this is worth a purchase order before the next cycle. */
 export const LOW_STOCK = 10;
@@ -114,7 +115,7 @@ export class SectorViewsService {
           recoveredCharges: recovered,
           recoveryRate: failures ? Math.round((recovered / failures) * 1000) / 10 : null,
           // What the company stops receiving every month if these subscriptions are lost.
-          atRiskMonthlyCents: pastDue.reduce((n, s) => n + (s.planVersion.interval === 'YEAR' ? Math.round(s.planVersion.priceCents / 12) : s.planVersion.priceCents), 0),
+          atRiskMonthlyCents: pastDue.reduce((n, s) => n + monthlyCents(s.planVersion.priceCents, s.planVersion.interval), 0),
           pastDue: pastDue.map((s) => ({
             subscriptionId: s.id,
             customer: s.customer,

@@ -35,7 +35,8 @@ const money = (cents: number, currency: string) =>
 export const usd = (cents: number) => money(cents, 'USD');
 export const amount = money;
 export const pct = (v: number) => `${Math.round(v * 1000) / 10}%`;
-export const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+/** "Feb 8, 2027": always with the year, since records span more than one (prepaid terms run to 3 years). */
+export const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 /** "3 hours", "2 days": how long something has waited, against the business clock's today. */
 export function age(fromIso: string, toIso: string): string {
@@ -67,7 +68,7 @@ export const ACTION: Record<string, string> = {
 };
 
 export const when = (iso: string) =>
-  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 
 export const hoursOrDays = (h: number | null) => (h === null ? 'none yet' : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
@@ -86,3 +87,6 @@ export const COMMON_STEPS: Record<string, string[]> = {
   WRONG_INFO: ['Reply macro corrected', 'Agent briefed on the cycle dates'],
   CUSTOMER_CHOICE: ['Cancellation reason reviewed', 'Win-back offer sent'],
 };
+
+/** Price per term, in words: "$29 a month", "$549 every 2 years". */
+export const PER: Record<string, string> = { MONTH: 'a month', YEAR: 'a year', TWO_YEARS: 'every 2 years', THREE_YEARS: 'every 3 years' };

@@ -39,7 +39,7 @@ describe('sector numbers', () => {
     const log = await token('log@example.com', 'STAFF', 'LOGISTICS', ['US']);
     const low = await prisma.title.create({ data: { sku: 'LOW-1', name: 'Low' } });
     const plenty = await prisma.title.create({ data: { sku: 'MANY-1', name: 'Many' } });
-    await prisma.inventoryMovement.createMany({ data: [{ titleId: low.id, qty: 3, reason: 'RECEIVED' }, { titleId: plenty.id, qty: 80, reason: 'RECEIVED' }] });
+    await prisma.inventoryMovement.createMany({ data: [{ titleId: low.id, qty: 1, reason: 'RECEIVED' }, { titleId: plenty.id, qty: 80, reason: 'RECEIVED' }] });
     const c = await customer('US', 'reader@example.com');
     await prisma.entitlement.create({ data: { customerId: c.id, source: 'PURCHASE', sourceId: 'o1', titleId: low.id, status: 'BACKORDER' } });
     await prisma.entitlement.create({ data: { customerId: c.id, source: 'PURCHASE', sourceId: 'o2', titleId: plenty.id, status: 'RESERVED' } });
@@ -54,7 +54,7 @@ describe('sector numbers', () => {
     const body = await (await get('/sectors/logistics', log)).json();
     const mine = body.stock.filter((s: { sku: string }) => ['LOW-1', 'MANY-1'].includes(s.sku));
     expect(mine.map((s: { sku: string }) => s.sku)).toEqual(['LOW-1', 'MANY-1']);
-    expect(mine[0]).toMatchObject({ available: 3, waitingForStock: 1, low: true });
+    expect(mine[0]).toMatchObject({ available: 1, waitingForStock: 1, low: true });
     expect(mine[1]).toMatchObject({ onHand: 80, reserved: 1, available: 79, low: false });
     expect(body.stock[0].sku).toBe('LOW-1'); // the most urgent title comes first
     expect(body.deliveries).toEqual([

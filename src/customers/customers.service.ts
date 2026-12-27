@@ -4,8 +4,17 @@ import { PrismaService } from '../prisma/prisma.service.ts';
 import { scopeOf } from '../auth/session.guard.ts';
 import { type Actor, IncidentWorkflowService } from '../incidents/incident-workflow.service.ts';
 import { isShippable, type PostalAddress, recordAddress } from './address.ts';
+import { planLabel } from '../common/plans.ts';
 
 const SEARCH_MIN = 2;
+
+const EVENT: Record<string, string> = {
+  IN_TRANSIT: 'On the way with the carrier',
+  DELIVERED: 'Delivered',
+  RETURNED: 'Returned to us',
+  LOST: 'Lost by the carrier',
+  CANCELED: 'Canceled',
+};
 
 /**
  * The customer card: everything the company knows about one customer on one screen, so nobody
@@ -25,13 +34,29 @@ export class CustomersService {
     const rows = await this.prisma.customer.findMany({
       where: {
         market: scope.markets ? { code: { in: scope.markets } } : undefined,
-        OR: [{ email: { contains: term, mode: 'insensitive' } }, { name: { contains: term, mode: 'insensitive' } }],
+        // What an agent has at hand: e-mail, name, a tracking code, or an id from Stripe or the helpdesk.
+        OR: [
+          { email: { contains: term, mode: 'insensitive' } },
+          { name: { contains: term, mode: 'insensitive' } },
+          { shipments: { some: { tracking: { equals: term, mode: 'insensitive' } } } },
+          { refs: { some: { externalId: term } } },
+          { subscriptions: { some: { externalId: term } } },
+        ],
       },
-      include: { market: { select: { code: true } } },
+      include: {
+        market: { select: { code: true } },
+        subscriptions: { where: { status: { not: 'CANCELED' } }, include: { planVersion: { include: { plan: { include: { club: true } } } } } },
+      },
       orderBy: { email: 'asc' },
       take: 20,
     });
-    return rows.map((c) => ({ id: c.id, name: c.name, email: c.email, market: c.market.code }));
+    return rows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      email: c.email,
+      market: c.market.code,
+      clubs: c.subscriptions.map((s) => `${s.planVersion.plan.club.name}, ${planLabel(s.planVersion.interval, s.planVersion.plan.tier)}`),
+    }));
   }
 
   async card(actor: Actor, id: string) {
@@ -76,6 +101,8 @@ export class CustomersService {
         id: s.id,
         club: s.planVersion.plan.club.name,
         interval: s.planVersion.interval,
+        tier: s.planVersion.plan.tier,
+        plan: planLabel(s.planVersion.interval, s.planVersion.plan.tier),
         priceCents: s.planVersion.priceCents,
         status: s.status,
         startedAt: s.startedAt,
@@ -113,6 +140,116 @@ export class CustomersService {
       problems,
       can: { editAddress: this.canEditAddress(actor) },
     };
+  }
+
+  /** Every charge and refund, newest first. */
+  async payments(actor: Actor, id: string) {
+    const c = await this.find(actor, id);
+    const rows = await this.prisma.payment.findMany({ where: { customerId: id }, orderBy: { at: 'desc' }, take: 500 });
+    // A one-off purchase is the source of the book it bought; anything else is the subscription.
+    const bought = await this.prisma.entitlement.findMany({
+      where: { customerId: id, source: 'PURCHASE', sourceId: { in: rows.map((p) => p.id) } },
+      include: { title: true },
+    });
+    const what = (p: (typeof rows)[number]) => {
+      if (p.kind === 'REFUND') return 'Refund';
+      const book = bought.find((b) => b.sourceId === p.id);
+      return book ? `One-off: ${book.title?.name ?? 'add-on'}` : 'Subscription';
+    };
+    return {
+      currency: c.market.currency,
+      items: rows.map((p) => ({ id: p.id, kind: p.kind, what: what(p), status: p.status, amountCents: p.amountCents, currency: p.currency, at: p.at, provider: p.provider, reference: p.externalId })),
+    };
+  }
+
+  /**
+   * Every book the customer is owed or got, and why: their subscription's cycle, a bonus, or a
+   * one-off purchase. "Shipped" and "delivered" come from the package that carried it.
+   */
+  async books(actor: Actor, id: string) {
+    await this.find(actor, id);
+    const rows = await this.prisma.entitlement.findMany({
+      where: { customerId: id },
+      include: {
+        title: true,
+        cycle: { include: { club: true } },
+        shipmentItems: { include: { shipment: { include: { events: { orderBy: { at: 'asc' } } } } } },
+        changes: { orderBy: { at: 'asc' } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { seq: 'desc' }],
+    });
+    const titleIds = rows.flatMap((e) => e.changes.map((ch) => ch.fromTitleId)).filter((t): t is string => !!t);
+    const names = new Map((await this.prisma.title.findMany({ where: { id: { in: titleIds } } })).map((t) => [t.id, t.name]));
+    return rows.map((e) => {
+      const packages = e.shipmentItems.map((i) => i.shipment).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      const last = packages.at(-1);
+      return {
+        id: e.id,
+        source: e.source,
+        title: e.title?.name ?? null,
+        club: e.cycle?.club.name ?? null,
+        cycle: e.cycle ? { number: e.cycle.number, startsAt: e.cycle.startsAt } : null,
+        why: whyOwed(e),
+        swaps: e.changes.map((ch) => ({ from: ch.fromTitleId ? names.get(ch.fromTitleId) ?? null : null, by: ch.byName, reason: ch.reason, at: ch.at })),
+        open: ['PENDING', 'RESERVED', 'BACKORDER'].includes(e.status),
+        status: e.status,
+        since: e.createdAt,
+        shippedAt: packages[0]?.createdAt ?? null,
+        deliveredAt: last?.events.find((ev) => ev.status === 'DELIVERED')?.at ?? null,
+        packages: packages.length,
+        lastShipmentId: last?.id ?? null,
+      };
+    });
+  }
+
+  /**
+   * Packages, newest first, each with its full story: the batch it left in (opened, closed,
+   * handed to the carrier), then every carrier update, and any replacement sent for it.
+   */
+  async shipments(actor: Actor, id: string) {
+    await this.find(actor, id);
+    const rows = await this.prisma.shipment.findMany({
+      where: { customerId: id },
+      include: {
+        batch: { include: { cycle: { include: { club: true } } } },
+        events: { orderBy: { at: 'asc' } },
+        items: { include: { entitlement: { include: { title: true } } } },
+        reshipsFrom: { include: { cause: true } },
+        reshipsTo: { include: { cause: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((s) => {
+      const steps: { at: Date; what: string; detail?: string }[] = [];
+      if (s.batch) {
+        const label = `${s.batch.cycle.club.name}, cycle ${s.batch.cycle.number}`;
+        steps.push({ at: s.batch.createdAt, what: 'Batch opened', detail: label });
+        if (s.batch.closedAt) steps.push({ at: s.batch.closedAt, what: 'Batch closed for packing' });
+        if (s.batch.dispatchedAt) steps.push({ at: s.batch.dispatchedAt, what: 'Batch handed to the carrier' });
+      }
+      for (const r of s.reshipsTo) {
+        steps.push({ at: r.createdAt, what: r.byName ? `Sent again by ${r.byName}` : 'Sent again to replace a package', detail: [r.cause.description, r.note].filter(Boolean).join(': ') });
+      }
+      if (s.origin === 'MANUAL') steps.push({ at: s.createdAt, what: `Created by ${s.createdByName ?? 'hand'}`, detail: s.note ?? undefined });
+      steps.push({ at: s.createdAt, what: 'Label created', detail: [s.carrier, s.tracking].filter(Boolean).join(' ') || undefined });
+      for (const ev of s.events) if (ev.status !== 'LABEL_CREATED') steps.push({ at: ev.at, what: EVENT[ev.status] ?? ev.status });
+      for (const r of s.reshipsFrom) steps.push({ at: r.createdAt, what: 'Replacement sent', detail: [r.cause.description, r.byName && `by ${r.byName}`].filter(Boolean).join(', ') });
+      steps.sort((a, b) => a.at.getTime() - b.at.getTime());
+      const address = s.addressSnapshot as Record<string, string | null>;
+      return {
+        id: s.id,
+        status: s.status,
+        carrier: s.carrier,
+        tracking: s.tracking,
+        createdAt: s.createdAt,
+        kind: s.batch ? 'CYCLE' : s.origin === 'MANUAL' ? 'MANUAL' : 'REPLACEMENT',
+        replacedBy: s.reshipsFrom.length,
+        cycle: s.batch ? `${s.batch.cycle.club.name}, cycle ${s.batch.cycle.number}` : null,
+        titles: s.items.map((i) => ({ id: i.entitlementId, title: i.entitlement.title?.name ?? 'Title to be announced', source: i.entitlement.source })),
+        address: [address.line1, address.city, address.region, address.postalCode].filter(Boolean).join(', '),
+        steps,
+      };
+    });
   }
 
   /**
@@ -155,6 +292,15 @@ export class CustomersService {
     if (!c) throw new NotFoundException('customer not found');
     return c;
   }
+}
+
+/** Why the customer gets this book, in the words an agent would use with them. */
+function whyOwed(e: { source: string; sourceId: string; cycleId: string | null; cycle: { number: number; club: { name: string } } | null }) {
+  const where = e.cycle ? `${e.cycle.club.name}, cycle ${e.cycle.number}` : null;
+  if (e.source === 'SUBSCRIPTION') return where ?? 'Subscription';
+  if (e.source === 'PURCHASE') return `Add-on bought for ${where ?? 'a cycle'}`;
+  if (e.sourceId.startsWith('support:')) return 'Courtesy copy sent by support';
+  return e.cycleId ? `Add-on included in the patron plan (${where})` : 'Patron pack: a book the club already released';
 }
 
 function addressView(a: { line1: string; line2: string | null; city: string; region: string; postalCode: string; country: string; valid: boolean; createdAt: Date }) {

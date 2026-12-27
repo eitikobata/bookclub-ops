@@ -107,17 +107,19 @@ model Title {
   name String
 
   benefits     PlanBenefit[]
-  cycles       Cycle[]
+  cycles       Cycle[]            @relation("cycleTitle")
+  addOnCycles  Cycle[]            @relation("cycleAddOn")
   movements    InventoryMovement[]
   entitlements Entitlement[]
   choices      CurationChoice[]
 }
 
 model Plan {
-  id       String @id @default(uuid())
+  id       String   @id @default(uuid())
   clubId   String
   marketId String
   name     String
+  tier     PlanTier @default(STANDARD)
 
   club     Club          @relation(fields: [clubId], references: [id])
   market   Market        @relation(fields: [marketId], references: [id])
@@ -127,6 +129,14 @@ model Plan {
 enum BillingInterval {
   MONTH
   YEAR
+  TWO_YEARS
+  THREE_YEARS
+}
+
+/** Patron: the club's supporter plan (hypothesis: a pricier yearly plan; benefits to be confirmed). */
+enum PlanTier {
+  STANDARD
+  PATRON
 }
 
 // Plans change; existing subscribers keep the version they were sold.
@@ -180,10 +190,14 @@ model Cycle {
   startsAt DateTime
   endsAt   DateTime
   titleId  String? // null = to be announced
+  // The cycle's upsell: an extra book members can buy on top; patrons get it included.
+  addOnTitleId    String?
+  addOnPriceCents Int?
 
   club         Club          @relation(fields: [clubId], references: [id])
   market       Market        @relation(fields: [marketId], references: [id])
-  title        Title?        @relation(fields: [titleId], references: [id])
+  title        Title?        @relation("cycleTitle", fields: [titleId], references: [id])
+  addOn        Title?        @relation("cycleAddOn", fields: [addOnTitleId], references: [id])
   entitlements Entitlement[]
   batches      Batch[]
   choices      CurationChoice[]
@@ -273,10 +287,26 @@ model Entitlement {
   cycle         Cycle?         @relation(fields: [cycleId], references: [id])
   title         Title?         @relation(fields: [titleId], references: [id])
   shipmentItems ShipmentItem[]
+  changes       EntitlementChange[]
 
   @@unique([source, sourceId, cycleId]) // one entitlement per subscription per cycle
   @@index([titleId, status])
   @@index([customerId])
+}
+
+/// A title swap on a book not shipped yet, kept so anyone can see what was promised before.
+model EntitlementChange {
+  id            String   @id @default(uuid())
+  entitlementId String
+  fromTitleId   String?
+  toTitleId     String
+  byName        String
+  reason        String
+  at            DateTime
+
+  entitlement Entitlement @relation(fields: [entitlementId], references: [id])
+
+  @@index([entitlementId])
 }
 
 // ───────────────────────── FULFILLMENT ─────────────────────────
@@ -299,6 +329,13 @@ model Batch {
   shipments Shipment[]
 }
 
+/// Why a package exists: a cycle batch, a replacement, or one support or logistics created by hand.
+enum ShipmentOrigin {
+  BATCH
+  RESHIP
+  MANUAL
+}
+
 enum ShipmentStatus {
   LABEL_CREATED
   IN_TRANSIT
@@ -316,6 +353,9 @@ model Shipment {
   carrier         String?
   tracking        String?
   status          ShipmentStatus @default(LABEL_CREATED)
+  origin          ShipmentOrigin @default(BATCH)
+  createdByName   String? // who created it by hand (manual and replacement packages)
+  note            String?
   createdAt       DateTime       @default(now())
 
   batch       Batch?          @relation(fields: [batchId], references: [id])
@@ -354,6 +394,8 @@ model Reship {
   originalShipmentId String
   newShipmentId      String?
   causeCode          String
+  byName             String? // null when the system sent it
+  note               String?
   createdAt          DateTime @default(now())
 
   original    Shipment  @relation("original", fields: [originalShipmentId], references: [id])

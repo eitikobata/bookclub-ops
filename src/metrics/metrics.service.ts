@@ -78,7 +78,7 @@ export class MetricsService {
           COUNT(*) FILTER (WHERE s."startedAt" < ${to} AND (s."canceledAt" IS NULL OR s."canceledAt" >= ${to})) AS active_end,
           COUNT(*) FILTER (WHERE s."startedAt" >= ${from} AND s."startedAt" < ${to}) AS new,
           COUNT(*) FILTER (WHERE s."canceledAt" >= ${from} AND s."canceledAt" < ${to}) AS canceled,
-          COALESCE(SUM(CASE WHEN v.interval = 'YEAR' THEN v."priceCents" / 12.0 ELSE v."priceCents" END)
+          COALESCE(SUM(v."priceCents" / CASE v.interval WHEN 'YEAR' THEN 12.0 WHEN 'TWO_YEARS' THEN 24.0 WHEN 'THREE_YEARS' THEN 36.0 ELSE 1.0 END)
             FILTER (WHERE s."startedAt" < ${to} AND (s."canceledAt" IS NULL OR s."canceledAt" >= ${to})), 0)::bigint AS mrr
         FROM "Subscription" s
         JOIN "Customer" c ON c.id = s."customerId"

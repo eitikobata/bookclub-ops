@@ -3,7 +3,7 @@ import { BillingService } from '../billing/billing.service.ts';
 import { InvoiceFacts } from '../billing/billing.types.ts';
 import { PostalAddress, recordAddress } from '../customers/address.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
-import { Channel, ContactReason, MarketCode, Provider } from '../generated/prisma/client.ts';
+import { BillingInterval, Channel, ContactReason, MarketCode, Provider } from '../generated/prisma/client.ts';
 import { InventoryService } from '../inventory/inventory.service.ts';
 import { PrismaService } from '../prisma/prisma.service.ts';
 import { SupportService } from '../support/support.service.ts';
@@ -11,7 +11,8 @@ import { poisson, streamFor } from './random.ts';
 import { clock } from '../common/clock.ts';
 
 import { addDays, addMonths, DAY } from '../common/dates.ts';
-import { CalendarService } from '../fulfillment/calendar.service.ts';
+import { CALENDAR, CalendarService } from '../fulfillment/calendar.service.ts';
+import { INTERVAL_MONTHS } from '../common/plans.ts';
 
 /**
  * SIMULATOR_ENABLED=false turns the simulator off for a deployment that receives real
@@ -28,6 +29,34 @@ const SIM_PREFIX = 'sim_';
 const PROVIDER: Record<MarketCode, Provider> = { US: 'STRIPE', BR: 'GURU' };
 /** Longest a simulated ticket lives (answer + resolution + a reopen), with margin. */
 const TICKET_LIFE_DAYS = 10;
+/** How new members spread over the plans (one draw per signup). */
+const OFFER_MIX: Record<'US' | 'BR', { share: number; interval: BillingInterval; tier: 'STANDARD' | 'PATRON' }[]> = {
+  US: [
+    { share: 0.55, interval: 'MONTH', tier: 'STANDARD' },
+    { share: 0.25, interval: 'YEAR', tier: 'STANDARD' },
+    { share: 0.07, interval: 'TWO_YEARS', tier: 'STANDARD' },
+    { share: 0.05, interval: 'THREE_YEARS', tier: 'STANDARD' },
+    { share: 0.08, interval: 'YEAR', tier: 'PATRON' },
+  ],
+  BR: [
+    { share: 0.75, interval: 'MONTH', tier: 'STANDARD' },
+    { share: 0.18, interval: 'YEAR', tier: 'STANDARD' },
+    { share: 0.07, interval: 'YEAR', tier: 'PATRON' },
+  ],
+};
+
+function pickOffer(market: 'US' | 'BR', roll: number) {
+  let acc = 0;
+  for (const o of OFFER_MIX[market]) {
+    acc += o.share;
+    if (roll < acc) return o;
+  }
+  return OFFER_MIX[market][0];
+}
+
+/** Price of a cycle's add-on (the extra book sold on top), per market. */
+const ADD_ON_PRICE: Record<MarketCode, number> = { US: 1900, BR: 5990 };
+
 /** Problems older than this that are still open are left alone: a real backlog. */
 const INCIDENT_LIFE_DAYS = 21;
 const hoursMs = (h: number) => h * 3600_000;
@@ -73,7 +102,6 @@ const INQUIRY_REASONS: [ContactReason, number][] = [
 /** Behavior knobs of the simulated business (per day unless noted). */
 export const RATES = {
   signupsPerDay: { US: 1.2, BR: 0.8 } as Record<MarketCode, number>,
-  yearlyShare: 0.2, // of US signups
   addressMissingState: 0.07,
   addressNone: 0.04,
   monthlyCancel: 0.04, // per renewal
@@ -83,6 +111,7 @@ export const RATES = {
   lost: 0.03, // per package
   returned: 0.02, // per package (bad address)
   restockChance: 0.3, // per low-stock title per day
+  addOnPurchase: 0.12, // members (not patrons) who buy the cycle's add-on
   addressFixed: 0.25, // per blocked customer per day, after support reaches out
   // Contacts: chance that a customer hit by a problem today writes in about it.
   contactAfterLoss: 0.7, // lost or returned package
@@ -111,6 +140,7 @@ export interface DayReport {
   restocks: number;
   addressFixes: number;
   tickets: number;
+  addOnSales: number;
 }
 
 /**
@@ -173,11 +203,13 @@ export class SimulatorService {
       restocks: 0,
       addressFixes: 0,
       tickets: 0,
+      addOnSales: 0,
     };
     await this.planCycles(today);
     await this.signups(seed, day, today, r);
     await this.addressFixes(seed, day, r);
     await this.renewals(seed, today, r);
+    await this.addOnSales(seed, today, r);
     await this.fulfill(seed, today, r);
     await this.carriers(seed, today, r);
     await this.contacts(seed, today, r);
@@ -202,6 +234,59 @@ export class SimulatorService {
       const titles = titlesByClub.get(club.id)!;
       return titles.length ? titles[cycle.number % titles.length].id : undefined;
     });
+
+    // Commercial sets each cycle's add-on as it opens: the club's extras in turn.
+    const opening = await this.prisma.cycle.findMany({
+      where: { addOnTitleId: null, startsAt: { lte: addDays(today, CALENDAR.openDaysBefore) } },
+      include: { club: true, market: true },
+      orderBy: [{ club: { slug: 'asc' } }, { market: { code: 'asc' } }, { number: 'asc' }],
+    });
+    for (const c of opening) {
+      const extras = await this.prisma.title.findMany({ where: { sku: { startsWith: `EX-${c.club.slug.toUpperCase()}-` } }, orderBy: { sku: 'asc' }, select: { id: true } });
+      if (extras.length) await this.fulfillment.setAddOn(c.id, extras[(c.number - 1) % extras.length].id, ADD_ON_PRICE[c.market.code]);
+    }
+  }
+
+  /**
+   * Some members buy the cycle's add-on once they have the cycle (yearly members when it opens,
+   * monthly ones when they renew), early enough for it to go in the box. Patrons have it included.
+   * The decision is one draw per member and cycle, so checking it every day changes nothing.
+   */
+  private async addOnSales(seed: number, today: Date, r: DayReport) {
+    const open = await this.prisma.cycle.findMany({
+      where: { startsAt: { lte: today }, endsAt: { gte: addDays(today, 5) }, addOnTitleId: { not: null } },
+      include: { club: true, market: true },
+      orderBy: [{ club: { slug: 'asc' } }, { market: { code: 'asc' } }],
+    });
+    for (const cycle of open) {
+      const members = await this.prisma.entitlement.findMany({
+        where: { cycleId: cycle.id, source: 'SUBSCRIPTION', status: { not: 'CANCELED' } },
+        include: { customer: true },
+        orderBy: { seq: 'asc' },
+      });
+      const subs = await this.prisma.subscription.findMany({
+        where: { id: { in: members.map((m) => m.sourceId) }, planVersion: { plan: { tier: 'STANDARD' } } },
+        select: { id: true, externalId: true },
+      });
+      const bought = new Set(
+        (await this.prisma.entitlement.findMany({ where: { cycleId: cycle.id, source: 'PURCHASE' }, select: { customerId: true } })).map((e) => e.customerId),
+      );
+      for (const m of members) {
+        const sub = subs.find((s) => s.id === m.sourceId);
+        if (!sub?.externalId?.startsWith(SIM_PREFIX) || bought.has(m.customerId)) continue;
+        if (streamFor(seed, `addon:${sub.externalId}:${cycle.number}`)() >= RATES.addOnPurchase) continue;
+        await this.billing.recordAddOnPurchase({
+          provider: PROVIDER[cycle.market.code],
+          externalId: `${SIM_PREFIX}addon_${sub.externalId}_${cycle.number}`,
+          customerId: m.customerId,
+          cycleId: cycle.id,
+          amountCents: cycle.addOnPriceCents ?? ADD_ON_PRICE[cycle.market.code],
+          currency: cycle.market.currency,
+        });
+        bought.add(m.customerId);
+        r.addOnSales++;
+      }
+    }
   }
 
   // ───────────── Billing ─────────────
@@ -217,9 +302,9 @@ export class SimulatorService {
         const rnd = streamFor(seed, `signup:${day}:${club}:${market}`);
         const n = poisson(rnd, RATES.signupsPerDay[market]);
         for (let i = 0; i < n; i++) {
-          const yearly = market === 'US' && rnd() < RATES.yearlyShare;
+          const pick = pickOffer(market, rnd());
           const version = plans.find(
-            (p) => p.plan.club.slug === club && p.plan.market.code === market && p.interval === (yearly ? 'YEAR' : 'MONTH'),
+            (p) => p.plan.club.slug === club && p.plan.market.code === market && p.interval === pick.interval && p.plan.tier === pick.tier,
           );
           if (!version) continue;
           const id = `${day}_${club}_${market}_${i}`.toLowerCase();
@@ -237,7 +322,7 @@ export class SimulatorService {
             amountCents: version.priceCents,
             currency: version.plan.market.currency,
             periodStart: today,
-            periodEnd: yearly ? addMonths(today, 12) : addMonths(today, 1),
+            periodEnd: addMonths(today, INTERVAL_MONTHS[version.interval]),
           });
           r.signups++;
         }
@@ -256,7 +341,7 @@ export class SimulatorService {
       const period = sub.paidThrough!;
       const rnd = streamFor(seed, `renewal:${sub.externalId}:${period.toISOString()}`);
       const ref = sub.customer.refs.find((x) => x.provider === sub.provider)!;
-      const months = sub.planVersion.interval === 'YEAR' ? 12 : 1;
+      const months = INTERVAL_MONTHS[sub.planVersion.interval];
       const facts: InvoiceFacts = {
         provider: sub.provider!,
         invoiceExternalId: `${SIM_PREFIX}in_${sub.externalId}_${period.toISOString().slice(0, 10)}`,
@@ -634,7 +719,7 @@ export class SimulatorService {
   }
 }
 
-const simPriceId = (planName: string, version: number) => `${SIM_PREFIX}price_${planName}-v${version}`;
+export const simPriceId = (planName: string, version: number) => `${SIM_PREFIX}price_${planName}-v${version}`;
 
 /** Weighted choice from [value, weight] pairs whose weights add up to 1. */
 function pick<T>(rnd: () => number, options: [T, number][]): T {

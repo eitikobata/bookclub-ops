@@ -61,33 +61,77 @@ export async function seedDemo(prisma: PrismaClient) {
       if (!hasStock) {
         // vol. 3 starts with low stock so the demo produces oversells
         await prisma.inventoryMovement.create({
-          data: { titleId: t.id, qty: i === 3 ? 5 : 200, reason: 'RECEIVED', note: 'initial load (seed)' },
+          data: { titleId: t.id, qty: i === 3 ? 2 : 200, reason: 'RECEIVED', note: 'initial load (seed)' },
         });
       }
     }
   }
 
-  // Monthly plans in both markets, yearly only in US.
-  const prices = { US: { MONTH: 2900, YEAR: 29900 }, BR: { MONTH: 8990, YEAR: 0 } } as const;
+  // Books the club released before these cycles (the patron pack) and extras sold as add-ons.
+  // Other SKU prefixes on purpose: curation picks cycle titles from the CLUB-nnn series only.
+  const backlist: Record<string, string[]> = {};
+  const extras: Record<string, string[]> = {};
+  for (const club of clubs) {
+    backlist[club.slug] = [];
+    extras[club.slug] = [];
+    for (const [list, prefix, label, count] of [
+      [backlist, 'BL', 'backlist', 3],
+      [extras, 'EX', 'extra', 3],
+    ] as const) {
+      for (let i = 1; i <= count; i++) {
+        const sku = `${prefix}-${club.slug.toUpperCase()}-${String(i).padStart(2, '0')}`;
+        const t = await prisma.title.upsert({ where: { sku }, update: {}, create: { sku, name: `${club.slug} ${label} ${i}` } });
+        list[club.slug].push(t.id);
+        if (!(await prisma.inventoryMovement.count({ where: { titleId: t.id } }))) {
+          // backlist 2 is nearly out of print: some patron packs have to go out in two parts
+          const qty = prefix === 'BL' && i === 2 ? 1 : prefix === 'BL' ? 60 : 100;
+          await prisma.inventoryMovement.create({ data: { titleId: t.id, qty, reason: 'RECEIVED', note: 'initial load (seed)' } });
+        }
+      }
+    }
+  }
+  const addOnPrice: Record<'US' | 'BR', number> = { US: 1900, BR: 5990 };
+
+  // Terms per market: longer prepaid terms cost less per month. Patron is the supporter plan:
+  // yearly, pricier, with the club's released books as a pack and every add-on included.
+  type Offer = { key: string; interval: 'MONTH' | 'YEAR' | 'TWO_YEARS' | 'THREE_YEARS'; tier: 'STANDARD' | 'PATRON'; priceCents: number };
+  const offers: Record<'US' | 'BR', Offer[]> = {
+    US: [
+      { key: 'month', interval: 'MONTH', tier: 'STANDARD', priceCents: 2900 },
+      { key: 'year', interval: 'YEAR', tier: 'STANDARD', priceCents: 29900 },
+      { key: 'two_years', interval: 'TWO_YEARS', tier: 'STANDARD', priceCents: 54900 },
+      { key: 'three_years', interval: 'THREE_YEARS', tier: 'STANDARD', priceCents: 77900 },
+      { key: 'patron', interval: 'YEAR', tier: 'PATRON', priceCents: 59900 },
+    ],
+    BR: [
+      { key: 'month', interval: 'MONTH', tier: 'STANDARD', priceCents: 8990 },
+      { key: 'year', interval: 'YEAR', tier: 'STANDARD', priceCents: 89900 },
+      { key: 'patron', interval: 'YEAR', tier: 'PATRON', priceCents: 179900 },
+    ],
+  };
   for (const club of clubs) {
     for (const market of [us, br]) {
-      const intervals = market.code === 'US' ? (['MONTH', 'YEAR'] as const) : (['MONTH'] as const);
-      for (const interval of intervals) {
-        const name = `${club.slug}-${market.code}-${interval}`.toLowerCase();
+      for (const offer of offers[market.code]) {
+        const { interval } = offer;
+        // Monthly and yearly keep the names they were first seeded with (agora-us-month).
+        const name = `${club.slug}-${market.code}-${offer.key}`.toLowerCase().replace(/_/g, '-');
         let plan = await prisma.plan.findFirst({ where: { clubId: club.id, marketId: market.id, name } });
-        plan ??= await prisma.plan.create({ data: { clubId: club.id, marketId: market.id, name } });
-        await prisma.planVersion.upsert({
+        plan ??= await prisma.plan.create({ data: { clubId: club.id, marketId: market.id, name, tier: offer.tier } });
+        const version = await prisma.planVersion.upsert({
           where: { planId_version: { planId: plan.id, version: 1 } },
           update: {},
           create: {
             planId: plan.id,
             version: 1,
-            priceCents: prices[market.code][interval],
+            priceCents: offer.priceCents,
             interval,
             validFrom: new Date('2026-01-01T00:00:00Z'),
             benefits: { create: [{ kind: 'CYCLE' }] },
           },
         });
+        if (offer.tier === 'PATRON' && !(await prisma.planBenefit.count({ where: { planVersionId: version.id, kind: 'BONUS' } }))) {
+          await prisma.planBenefit.createMany({ data: backlist[club.slug].map((titleId) => ({ planVersionId: version.id, kind: 'BONUS' as const, titleId })) });
+        }
       }
 
       // Cycles 1-3 (Jan-Mar 2027); cycle 3 title is still to be announced.
@@ -104,6 +148,8 @@ export async function seedDemo(prisma: PrismaClient) {
             startsAt,
             endsAt,
             titleId: n < 3 ? titles[club.slug][n] : null,
+            addOnTitleId: extras[club.slug][(n - 1) % extras[club.slug].length],
+            addOnPriceCents: addOnPrice[market.code],
           },
         });
       }

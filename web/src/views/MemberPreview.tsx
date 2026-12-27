@@ -1,5 +1,5 @@
 import type { CustomerCard } from '../api';
-import { amount, day } from '../labels';
+import { amount, day, PER } from '../labels';
 
 const PACKAGE: Record<string, string> = {
   LABEL_CREATED: 'Being packed',
@@ -38,7 +38,7 @@ export function MemberPreview({ card }: { card: CustomerCard }) {
               <li key={s.id}>
                 <strong>{s.club}</strong>
                 <span className="kind">
-                  {amount(s.priceCents, card.currency)} {s.interval === 'YEAR' ? 'a year' : 'a month'}
+                  {amount(s.priceCents, card.currency)} {PER[s.interval]}
                   {s.paidThrough ? `, paid through ${day(s.paidThrough)}` : ''}
                 </span>
               </li>
