@@ -24,11 +24,69 @@ Subscription businesses often run on disconnected tools: one for billing, one fo
 - **Idempotent integrations.** Every webhook goes through one entry point guarded by a unique constraint.
 - **Root-cause incidents.** Every operational cost (oversell, refund, reship, ticket, cancellation) is tagged with where it *surfaced* and where it *originated*. Reports show which sector generates cost, not which one receives complaints.
 
+## System design
+
+```mermaid
+flowchart TB
+  subgraph Providers["Providers (webhooks in)"]
+    direction LR
+    STRIPE[Stripe<br/>US billing]
+    GURU[Guru<br/>BR billing]
+    REAMAZE[Re:amaze<br/>US helpdesk]
+    AIRYS[Airys<br/>BR helpdesk]
+  end
+
+  subgraph Ingest["Ingestion"]
+    direction LR
+    HOOKS["Webhook controllers<br/>signature check"] --> INBOUND[("Inbound events<br/>one row per provider event")] --> ADAPTERS["Adapters<br/>payload → billing / ticket facts"]
+  end
+
+  subgraph Core["Core domain (NestJS + Prisma)"]
+    direction LR
+    BILLING[Billing<br/>subscriptions,<br/>plan versions] --> ENT[Entitlements<br/>who is owed<br/>which book]
+    ENT --> FUL[Fulfillment<br/>cycles, batches,<br/>packages]
+    ENT --> INV[Inventory<br/>ledger of<br/>movements]
+    FUL --> INV
+    SUP[Support<br/>tickets, replies,<br/>answer queue]
+    INC[Problems<br/>origin, owner, cost]
+  end
+
+  WEB[React console] --> CONSOLE_API[Console API<br/>roles, markets, demo sandbox] --> Core
+  Providers --> Ingest --> Core
+  Core --> PG[(PostgreSQL)]
+
+  subgraph Workers["BullMQ workers (Redis)"]
+    direction LR
+    CAL[Calendar<br/>cycles, batches, dispatch]
+    SIM[Simulator<br/>demo only]
+    ALERTS[Alerts and<br/>weekly report]
+  end
+  Workers --> Core
+  SIM -. signed Guru deliveries .-> Ingest
+
+  SUP -. replies, notes .-> OUT_RE[Re:amaze API]
+  ALERTS -.-> SLACK[Slack]
+```
+
+**A problem, from where it surfaced to where it is fixed.** A ticket or an event lands in one sector; the cause decides who owns it; the domain closes it when the cause goes away.
+
+```mermaid
+flowchart LR
+  E[Event<br/>carrier lost a package,<br/>charge declined,<br/>address incomplete] --> R[Recorded with a cause<br/>and the sector it surfaced in]
+  T[Customer writes in] --> C[Ticket classified<br/>by the customer's recent problems] --> R
+  R --> O{Cause started<br/>inside the company?}
+  O -- yes --> OWN[Owned by the sector<br/>that caused it]
+  O -- no, a third party --> LAND[Owned by the sector<br/>it landed on]
+  OWN & LAND --> Q[Sector's work list,<br/>oldest first]
+  Q --> FIX[Fixed by a person<br/>or closed by the domain:<br/>valid address, restock,<br/>charge goes through]
+  FIX --> REP[Overview: cost by<br/>where it started]
+```
+
 ## Try it
 
 Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view). Anything you change there is kept for you only, for 24 hours, so the next visitor finds the demo as it was. Package actions (send, send again, swap) run against the real data and are then undone: you see exactly what would happen. Replies to customers are previewed, never sent.
 
-![Choosing a point of view, with three stories to try](docs/screens/landing.png)
+![Choosing a point of view, with stories to try](docs/screens/landing.png)
 
 Five stories, about two minutes each:
 
@@ -38,14 +96,19 @@ Five stories, about two minutes each:
 4. **A patron's pack is missing a book.** As *Support*, search a patron (the plan with the club's released books and every add-on included). On Shipments, start a new package with the books in stock and leave out the one that is not: it goes in the next box when a copy arrives. On Books, swap a book that has not left; on a delivered package, send one damaged book again.
 5. **Why are members leaving?** As *Commercial*, open "Catalog and members": reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.
 
+![Answer next: one conversation at a time, with the reply drafted from the records](docs/screens/answer-next.png)
+
 ![Management: where problems start and where they land](docs/screens/overview.png)
 
 Each team opens on its own work list: what it has to fix, oldest first, and what other teams asked of it.
 
 ![A sector's work list](docs/screens/work-list.png)
-![An ask from Support answered by Logistics](docs/screens/asks.png)
 
 The console opens on search. A customer opens as a page with a tab per record: registration and plan, payments, books (subscription, add-on bought or bonus), packages with every step from the batch to the door, conversations and problems. One tab shows what the member sees in their own area, so the team's answer always matches the member's page.
+
+![Search by e-mail, name, tracking code or provider id](docs/screens/search.png)
+![A customer's page: registration, plan and subscriptions](docs/screens/customer.png)
+![Every package, with each step from the batch to the door](docs/screens/shipments.png)
 
 ![The member's view of the same customer](docs/screens/member-view.png)
 
