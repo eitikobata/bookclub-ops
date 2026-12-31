@@ -67,6 +67,7 @@ export class SupportService {
       reason: facts.reason,
       status: facts.status,
       subject: facts.subject ?? existing?.subject ?? null,
+      lastMessage: facts.lastMessage ?? existing?.lastMessage ?? null,
       causeCode,
       classifiedBy,
       ...timeline,

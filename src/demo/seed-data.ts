@@ -1,4 +1,5 @@
 import { PrismaClient, Sector } from '../generated/prisma/client.ts';
+import { seedSupportContent } from '../support/support-content.ts';
 
 export const CAUSES: { code: string; originSector: Sector; description: string }[] = [
   { code: 'OVERSELL', originSector: 'COMMERCIAL', description: 'Entitlement granted without available stock' },
@@ -26,6 +27,7 @@ export async function seedDemo(prisma: PrismaClient) {
   for (const c of CAUSES) {
     await prisma.cause.upsert({ where: { code: c.code }, update: c, create: c });
   }
+  await seedSupportContent(prisma);
 
   const us = await prisma.market.upsert({
     where: { code: 'US' },

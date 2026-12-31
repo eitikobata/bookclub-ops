@@ -7,6 +7,7 @@ import { useApi } from './useApi';
 import { Overview } from './views/Overview';
 import { SECTORS, SectorView } from './views/SectorView';
 import { TicketQueue } from './views/TicketQueue';
+import { AnswerQueue } from './views/AnswerQueue';
 import { WorkQueue } from './views/WorkQueue';
 import { ProblemPanel } from './views/ProblemPanel';
 import { CustomerPage } from './views/CustomerPage';
@@ -18,7 +19,7 @@ import { FinanceBoard } from './views/FinanceBoard';
 import { CommercialBoard } from './views/CommercialBoard';
 import { ThemeToggle } from './theme';
 
-type Tab = 'search' | 'overview' | 'work' | 'sector' | 'queue' | 'logistics' | 'finance' | 'commercial' | 'team';
+type Tab = 'answer' | 'search' | 'overview' | 'work' | 'sector' | 'queue' | 'logistics' | 'finance' | 'commercial' | 'team';
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -49,6 +50,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
         { id: 'work', label: 'Problems to fix' },
         { id: 'sector', label: 'Sectors' },
         { id: 'queue', label: 'Support queue' },
+        { id: 'answer', label: 'Answer next' },
         { id: 'logistics', label: 'Stock' },
         { id: 'finance', label: 'Money at risk' },
         { id: 'commercial', label: 'Catalog' },
@@ -57,7 +59,12 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
     : [
         { id: 'search', label: 'Search' },
         { id: 'work', label: 'To fix' },
-        ...(me.sector === 'SUPPORT' ? [{ id: 'queue' as Tab, label: 'Support queue' }] : []),
+        ...(me.sector === 'SUPPORT'
+          ? [
+              { id: 'answer' as Tab, label: 'Answer next' },
+              { id: 'queue' as Tab, label: 'Support queue' },
+            ]
+          : []),
         ...(me.sector === 'LOGISTICS' ? [{ id: 'logistics' as Tab, label: 'Stock and packages' }] : []),
         ...(me.sector === 'FINANCE' ? [{ id: 'finance' as Tab, label: 'Money at risk' }] : []),
         ...(me.sector === 'COMMERCIAL' ? [{ id: 'commercial' as Tab, label: 'Catalog and members' }] : []),
@@ -176,6 +183,7 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
             <SectorView causes={causes} />
           ))}
         {tab === 'queue' && <TicketQueue causes={causes} />}
+        {tab === 'answer' && <AnswerQueue />}
           </>
         )}
       </main>
@@ -188,8 +196,8 @@ function Console({ me, onSwitch, onLeave }: { me: Me; onSwitch: (m: Me) => void;
 /** What to try from each point of view. Dismissed per persona, remembered by the browser. */
 const HINTS: Record<string, string> = {
   Management: 'Read the headline, then open “Problems to fix” and pick an owner. Every problem opens down to the customer it belongs to.',
-  'Support (US)': 'Search a customer (try a patron), open Shipments and send a package, or Send again on one that arrived damaged. On Books, swap a book that has not left.',
-  'Support (BR)': 'Search a customer (try a patron), open Shipments and send a package, or Send again on one that arrived damaged. On Books, swap a book that has not left.',
+  'Support (US)': 'Open Answer next: one conversation at a time with the reply drafted from the records. Or search a customer (try a patron), open Shipments and send a package, or Send again on one that arrived damaged. On Books, swap a book that has not left.',
+  'Support (BR)': 'Open Answer next: one conversation at a time with the reply drafted from the records. Or search a customer (try a patron), open Shipments and send a package, or Send again on one that arrived damaged. On Books, swap a book that has not left.',
   Logistics: 'Check “Stock and packages” for titles running out, then work the oldest problem in your list. Asks from other teams show at the top.',
   Finance: 'Open a declined charge and resolve it with one of the common steps, then look at “Money at risk”.',
   Commercial: 'In “Catalog and members”, pick a title for a cycle that has none, and see why members left.',

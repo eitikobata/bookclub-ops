@@ -90,3 +90,5 @@ export const COMMON_STEPS: Record<string, string[]> = {
 
 /** Price per term, in words: "$29 a month", "$549 every 2 years". */
 export const PER: Record<string, string> = { MONTH: 'a month', YEAR: 'a year', TWO_YEARS: 'every 2 years', THREE_YEARS: 'every 3 years' };
+
+export const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };

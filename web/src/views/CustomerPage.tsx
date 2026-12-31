@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import type { BookRow, CustomerCard, PaymentRow, ShipmentRow } from '../api';
 import { useConsole } from '../context';
-import { amount, day, KIND, PER, REASON, SECTOR, STATUS, when } from '../labels';
+import { amount, day, KIND, PER, REASON, SECTOR, STATUS, when, CHANNEL } from '../labels';
 import { href } from '../router';
 import { useApi } from '../useApi';
 import { AddressForm } from './AddressForm';
@@ -44,7 +44,6 @@ const PACKAGE: Record<string, string> = {
   CANCELED: 'Canceled',
 };
 const TICKET: Record<string, string> = { OPEN: 'Waiting on us', PENDING: 'Waiting on the customer', RESOLVED: 'Resolved' };
-const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };
 
 /**
  * One customer, one page, one tab per kind of record. The header stays the same on every tab,

@@ -1,5 +1,5 @@
 import type { Cause, IncidentView, Ticket } from '../api';
-import { age, REASON, SECTOR } from '../labels';
+import { age, REASON, SECTOR, CHANNEL } from '../labels';
 import { useApi } from '../useApi';
 import { useConsole } from '../context';
 
@@ -13,7 +13,6 @@ function slaLeft(t: Ticket, now: string) {
   return (new Date(t.openedAt).getTime() + SLA_HOURS * HOUR - new Date(now).getTime()) / HOUR;
 }
 
-const CHANNEL: Record<string, string> = { EMAIL: 'E-mail', CHAT: 'Chat', INSTAGRAM: 'Instagram', FACEBOOK: 'Facebook' };
 
 /**
  * Open conversations, newest first, with what the system already knows about why the customer

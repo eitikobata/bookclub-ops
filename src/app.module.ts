@@ -32,6 +32,7 @@ import { AlertsService } from './integrations/slack/alerts.service.ts';
 import { SlackService } from './integrations/slack/slack.service.ts';
 import { ReamazeClient } from './integrations/reamaze/reamaze.client.ts';
 import { RepliesService } from './support/replies.service.ts';
+import { AssistService } from './support/assist.service.ts';
 import { ReamazeWebhookController } from './integrations/reamaze/reamaze-webhook.controller.ts';
 import { StripeWebhookController } from './integrations/stripe/stripe-webhook.controller.ts';
 import { InventoryService } from './inventory/inventory.service.ts';
@@ -69,6 +70,7 @@ import { SupportService } from './support/support.service.ts';
     AlertsService,
     ReamazeClient,
     RepliesService,
+    AssistService,
     CalendarService,
     FulfillmentQueue,
     FulfillmentProcessor,

@@ -1414,3 +1414,107 @@ label.check input {
   width: auto;
   margin: 0;
 }
+
+/* ───────────── Answer next ───────────── */
+
+.answer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.answer-head p.ok,
+.answer-head p.error {
+  margin: 0;
+  max-width: 32rem;
+}
+
+.answer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 2rem;
+  margin-top: 1rem;
+}
+
+.answer-who h3 {
+  margin: 0;
+}
+
+blockquote.customer-message {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--ink);
+  background: var(--sheet);
+  white-space: pre-wrap;
+}
+
+dl.fields.compact div {
+  padding: 0.35rem 0;
+}
+
+ul.checklist {
+  padding-left: 1.1rem;
+  margin: 0.25rem 0 0;
+}
+
+ul.checklist li {
+  margin-bottom: 0.4rem;
+}
+
+.answer-right textarea {
+  font: inherit;
+  line-height: 1.5;
+}
+
+.answer-right .actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.75rem 0 1.25rem;
+}
+
+p.warn {
+  color: var(--warn, #9a5b00);
+  margin: 0.25rem 0;
+}
+
+ul.rules li {
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.playbook-search {
+  margin-top: 2rem;
+  align-items: flex-end;
+}
+
+@media (max-width: 860px) {
+  .answer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.answer-right label.check {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.answer-left dl.fields.compact {
+  display: block;
+}
+
+.answer-left dl.fields.compact div {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: 0.75rem;
+  border-top: 1px solid var(--rule);
+}
+
+.answer-left dl.fields.compact dd {
+  margin: 0;
+}

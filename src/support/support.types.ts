@@ -13,6 +13,8 @@ export interface TicketFacts {
   reason: ContactReason;
   status: TicketStatus;
   subject?: string | null;
+  /** The customer's latest message, when the helpdesk sends it. */
+  lastMessage?: string | null;
   openedAt: Date;
   /** First agent answer, when the helpdesk reports it; otherwise the first non-open snapshot is used. */
   respondedAt?: Date | null;

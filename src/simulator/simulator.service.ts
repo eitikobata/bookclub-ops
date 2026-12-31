@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { BillingService } from '../billing/billing.service.ts';
 import { CancellationFacts, InvoiceFacts } from '../billing/billing.types.ts';
 import { GuruService } from '../integrations/guru/guru.service.ts';
+import { SAMPLE_MESSAGES } from '../support/support-content.ts';
 import { guruCancellationDelivery, guruSubscriptionDelivery } from '../integrations/guru/guru.sample.ts';
 import { PostalAddress, recordAddress } from '../customers/address.ts';
 import { FulfillmentService } from '../fulfillment/fulfillment.service.ts';
@@ -123,7 +124,8 @@ export const RATES = {
   contactAfterFailedCharge: 0.35,
   damagedOnDelivery: 0.012,
   wrongItemOnDelivery: 0.006,
-  inquiriesPerActiveCustomer: 0.004, // per day, contacts with no problem behind them
+  inquiriesPerActiveCustomer: 0.01, // per day, contacts with no problem behind them
+  backlog: 0.4, // tickets that wait a day or two for the first answer (busy days)
   reopen: 0.08,
   incidentLeftOpen: 0.15, // problems the owner never gets to within their life: the backlog
 };
@@ -584,6 +586,8 @@ export class SimulatorService {
         customer: { externalId: `${SIM_PREFIX}hd_${w.email}`, email: w.email, name: null },
         channel: plan.channel,
         reason: w.reason,
+        // Own stream: the wording does not change anything else in the run.
+        lastMessage: SAMPLE_MESSAGES[w.reason][Math.floor(streamFor(seed, `message:${externalId}`)() * SAMPLE_MESSAGES[w.reason].length)],
         openedAt: plan.openedAt,
         status: 'OPEN',
         sourceUpdatedAt: plan.openedAt,
@@ -603,7 +607,10 @@ export class SimulatorService {
     const hours = (h: number) => h * 3600 * 1000;
     const openedAt = new Date(openDay.getTime() + hours(8 + Math.floor(rnd() * 12)));
     const channel = pick(rnd, CHANNELS[market]);
-    const respondedAt = new Date(openedAt.getTime() + hours(0.5 + rnd() * (market === 'US' ? 20 : 30)));
+    // Busy days leave some tickets waiting; drawn from their own stream so the plan above does not move.
+    const waits = streamFor(seed, `backlog:${externalId}`);
+    const backlogHours = waits() < RATES.backlog ? 20 + waits() * 36 : 0;
+    const respondedAt = new Date(openedAt.getTime() + hours(0.5 + rnd() * (market === 'US' ? 20 : 30) + backlogHours));
     const resolvedAt = new Date(respondedAt.getTime() + hours(4 + rnd() * 68));
     const snapshots: { status: 'OPEN' | 'PENDING' | 'RESOLVED'; at: Date }[] = [
       { status: 'OPEN', at: openedAt },

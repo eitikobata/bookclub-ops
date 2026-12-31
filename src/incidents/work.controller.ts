@@ -4,6 +4,7 @@ import { type AuthContext, CurrentAuth, SessionGuard } from '../auth/session.gua
 import { CustomersService } from '../customers/customers.service.ts';
 import { ShipmentOpsService } from '../fulfillment/shipment-ops.service.ts';
 import { RepliesService } from '../support/replies.service.ts';
+import { AssistService } from '../support/assist.service.ts';
 import { IncidentWorkflowService, type QueueFilter } from './incident-workflow.service.ts';
 
 const actorOf = (auth: AuthContext) => ({ user: auth.user, sandbox: auth.sandbox });
@@ -17,7 +18,25 @@ export class WorkController {
     private readonly customers: CustomersService,
     private readonly ops: ShipmentOpsService,
     private readonly replies: RepliesService,
+    private readonly assist: AssistService,
   ) {}
+
+  /** The support queue: next open conversation, prepared. `skip` is a comma-separated list of ids. */
+  @Get('assist/next')
+  assistNext(@CurrentAuth() auth: AuthContext, @Query('skip') skip?: string) {
+    return this.assist.next(actorOf(auth), (skip ?? '').split(',').filter(Boolean).slice(0, 200));
+  }
+
+  @Get('assist/conversations/:id')
+  assistOne(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Query('variant') variant?: string) {
+    const v = variant === undefined ? undefined : Number(variant);
+    return this.assist.prepare(actorOf(auth), id, Number.isInteger(v) ? v : undefined);
+  }
+
+  @Get('assist/search')
+  assistSearch(@CurrentAuth() auth: AuthContext, @Query('q') q?: string) {
+    return this.assist.search(actorOf(auth), (q ?? '').slice(0, 100));
+  }
 
   @Get('conversations/:id/replies')
   repliesOf(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {

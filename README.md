@@ -30,12 +30,13 @@ Demo: **https://bookclub-api.eitikobata.com** (no sign-in: pick a point of view)
 
 ![Choosing a point of view, with three stories to try](docs/screens/landing.png)
 
-Four stories, about two minutes each:
+Five stories, about two minutes each:
 
-1. **A package never arrived.** As *Support (US)*, open the Support queue, click the customer and ask Logistics, with a deadline. Switch to *Logistics*: the ask is at the top of their work list; answer it. Back as Support, the answer is on the customer's record.
-2. **An incomplete address is holding a shipment.** As *Registration*, open the problem and fix the address. The held shipment is released and every problem caused by that address closes. As *Management*, Registration now has nothing to fix.
-3. **A patron's pack is missing a book.** As *Support*, search a patron (the plan with the club's released books and every add-on included). On Shipments, start a new package with the books in stock and leave out the one that is not: it goes in the next box when a copy arrives. On Books, swap a book that has not left; on a delivered package, send one damaged book again.
-4. **Why are members leaving?** As *Commercial*, open "Catalog and members": reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.
+1. **Answer the queue.** As *Support*, open "Answer next": one conversation at a time, with the customer's message, what billing and fulfillment say about them, a reply already drafted for the situation the records point to (in three wordings, so the helpdesk does not flag repeated text), the policies that apply and what to check before sending. Anything the records cannot fill stays marked and blocks sending. Send, and the next one opens.
+2. **A package never arrived.** As *Support (US)*, open the Support queue, click the customer and ask Logistics, with a deadline. Switch to *Logistics*: the ask is at the top of their work list; answer it. Back as Support, the answer is on the customer's record.
+3. **An incomplete address is holding a shipment.** As *Registration*, open the problem and fix the address. The held shipment is released and every problem caused by that address closes. As *Management*, Registration now has nothing to fix.
+4. **A patron's pack is missing a book.** As *Support*, search a patron (the plan with the club's released books and every add-on included). On Shipments, start a new package with the books in stock and leave out the one that is not: it goes in the next box when a copy arrives. On Books, swap a book that has not left; on a delivered package, send one damaged book again.
+5. **Why are members leaving?** As *Commercial*, open "Catalog and members": reasons are split into what a team can act on and what it cannot. Pick a title for a cycle that has none.
 
 ![Management: where problems start and where they land](docs/screens/overview.png)
 
@@ -77,6 +78,7 @@ Configuration is by environment variable: `STRIPE_*`, `GURU_WEBHOOK_SECRET`, `RE
 - `src/entitlements/entitlements.service.ts`: the reservation and its lock.
 - `src/integrations/inbound-events.service.ts` and `src/integrations/guru/`: idempotent ingestion and a full adapter, signature to billing facts.
 - `src/fulfillment/shipment-ops.service.ts`: support's package actions, including the guest rollback.
+- `src/support/assist.service.ts`: the answer queue: which situation the records point to, the draft, and the checks.
 - `src/simulator/simulator.service.ts` and `test/simulator.spec.ts`: the simulated company and the invariants it is tested against.
 - `src/incidents/incidents.service.ts`: how a problem gets its origin, owner and cost.
 
@@ -90,4 +92,4 @@ NestJS 11 · Prisma 7 · PostgreSQL 16 · BullMQ + Redis · Stripe · Vitest (in
 
 ## Status
 
-Done and deployed: subscriptions and versioned plans (monthly, yearly, two and three years, patron), entitlements, inventory, fulfillment (cycles, batches, dispatch, tracking, replacements), support's package actions, root-cause problems with owners and work lists, asks between teams, sector boards, the search-first console with a page per customer, sign-in with roles and markets, the deterministic simulator, and the integrations above. Next: a live Guru account and a Re:amaze account to verify those two adapters end to end, then the member-facing site.
+Done and deployed: subscriptions and versioned plans (monthly, yearly, two and three years, patron), entitlements, inventory, fulfillment (cycles, batches, dispatch, tracking, replacements), support's package actions, the answer queue with drafted replies and a searchable playbook, root-cause problems with owners and work lists, asks between teams, sector boards, the search-first console with a page per customer, sign-in with roles and markets, the deterministic simulator, and the integrations above. Next: a live Guru account and a Re:amaze account to verify those two adapters end to end, then the member-facing site.

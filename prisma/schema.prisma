@@ -473,6 +473,7 @@ model Ticket {
   reason          ContactReason @default(OTHER)
   status          TicketStatus  @default(OPEN)
   subject         String?
+  lastMessage     String? // the customer's latest message, as the helpdesk sent it
   causeCode       String?
   classifiedBy    ClassifiedBy?
   openedAt        DateTime
@@ -499,6 +500,25 @@ enum ReplyDelivery {
   SENT // accepted by the helpdesk
   KEPT // kept here only: a simulated conversation, or a helpdesk with no API to write to
   FAILED
+}
+
+/// A reply the team keeps ready for one situation, in a few wordings (helpdesks flag identical
+/// replies as spam). Placeholders like {first_name} are filled from the customer's records.
+model ReplyTemplate {
+  key      String   @id // the situation it answers, e.g. "wismo-delivered"
+  title    String
+  variants String[]
+  updatedAt DateTime @updatedAt
+}
+
+/// A support policy, written so an agent can find it while answering.
+model PolicyRule {
+  code  String   @id
+  title String
+  body  String
+  tags  String[] // situations and topics it applies to
+
+  updatedAt DateTime @updatedAt
 }
 
 /// A reply or internal note written in the console and sent to the conversation in the helpdesk.
